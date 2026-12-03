@@ -38,6 +38,8 @@ type object = map[string]any
 type relayProfile struct {
 	MAC, Inbound  string
 	Port, Backend int
+	CaptureAll bool
+	CaptureCIDRs []string
 }
 type relayPlan struct {
 	Rules          []object
@@ -399,7 +401,7 @@ func (p *policy) direct(msg []byte, src netip.Addr, profile relayProfile) bool {
 		unknown := false
 		for k := range o {
 			switch k {
-			case "action", "server", "rewrite_ttl", "disable_cache", "disable_optimistic_cache", "timeout", "rcode", "answer", "ns", "extra", "inbound", "source_ip_cidr", "source_mac_address", "query_type", "domain", "domain_suffix", "domain_keyword", "domain_regex", "rule_set", "rule_set_domain_only", "match_response":
+			case "__native_direct", "action", "server", "rewrite_ttl", "disable_cache", "disable_optimistic_cache", "timeout", "rcode", "answer", "ns", "extra", "inbound", "source_ip_cidr", "source_mac_address", "query_type", "domain", "domain_suffix", "domain_keyword", "domain_regex", "rule_set", "rule_set_domain_only", "match_response":
 			default:
 				unknown = true
 			}
@@ -417,7 +419,7 @@ func (p *policy) direct(msg []byte, src netip.Addr, profile relayProfile) bool {
 			}
 			continue
 		}
-		return str(o["action"]) == "route" && str(o["server"]) == "dnsmasq-server"
+		return o["__native_direct"] == true && str(o["action"]) == "route" && str(o["server"]) == "dnsmasq-server"
 	}
 	return false
 }
@@ -494,10 +496,8 @@ func prepareIntegrated(input, output, planPath, cache string, period time.Durati
 	wanted := map[string]bool{}
 	last := -1
 	for i, r := range rules {
-		if str(r["server"]) == "dnsmasq-server" && str(r["action"]) == "route" {
-			if r["rule_set"] != nil || r["domain"] != nil || r["domain_keyword"] != nil || (r["domain_regex"] != nil && str(r["domain_regex"]) != "^[^.]+$") || len(array(r["domain_suffix"])) > 0 && str(r["domain_suffix"]) == "" {
-				last = i
-			}
+		if r["__native_direct"] == true {
+			last = i
 		}
 	}
 	for i, r := range rules {
@@ -525,6 +525,37 @@ func prepareIntegrated(input, output, planPath, cache string, period time.Durati
 	}
 	i := len(p.Profiles)
 	p.Profiles = append(p.Profiles, relayProfile{Inbound: systemInbound, Port: firstPort + i, Backend: firstBackend + i})
+	for i := range p.Profiles {
+		pr := &p.Profiles[i]
+		for _, r := range rules {
+			if r["__native_direct"] != true || !has(stringsOf(r["inbound"]), pr.Inbound) {
+				continue
+			}
+			if macs := stringsOf(r["source_mac_address"]); len(macs) > 0 {
+				if hasMAC(macs, pr.MAC) {
+					pr.CaptureAll = true
+				}
+				continue
+			}
+			if ips := stringsOf(r["source_ip_cidr"]); len(ips) > 0 {
+				for _, ip := range ips {
+					prefix, err := netip.ParsePrefix(ip)
+					if err != nil {
+						addr, err := netip.ParseAddr(ip)
+						if err != nil {
+							return fmt.Errorf("invalid Direct source: %s", ip)
+						}
+						prefix = netip.PrefixFrom(addr, addr.BitLen())
+					}
+					if !has(pr.CaptureCIDRs, prefix.Masked().String()) {
+						pr.CaptureCIDRs = append(pr.CaptureCIDRs, prefix.Masked().String())
+					}
+				}
+			} else if pr.Inbound == systemInbound {
+				pr.CaptureAll = true
+			}
+		}
+	}
 	if e = os.MkdirAll(cache, 0700); e != nil {
 		return e
 	}
@@ -551,7 +582,13 @@ func prepareIntegrated(input, output, planPath, cache string, period time.Durati
 	if _, e = makePolicy(p); e != nil {
 		return e
 	}
-	patched, e := patchDNS(rules, p.Profiles, ipv6)
+	var coreRules []object
+	for _, r := range rules {
+		clean := clone(r)
+		delete(clean, "__native_direct")
+		coreRules = append(coreRules, clean)
+	}
+	patched, e := patchDNS(coreRules, p.Profiles, ipv6)
 	if e != nil {
 		return e
 	}
@@ -642,7 +679,24 @@ func redirectPlan(p relayPlan) string {
 			if pr.MAC != "" {
 				mac = " ether saddr " + pr.MAC
 			}
-			fmt.Fprintf(&b, "add rule inet NexRouteTable %s%s %s dport 53 counter redirect to :%d\n", chain, mac, proto, pr.Port)
+			if pr.CaptureAll {
+				fmt.Fprintf(&b, "add rule inet NexRouteTable %s%s %s dport 53 counter redirect to :%d\n", chain, mac, proto, pr.Port)
+				continue
+			}
+			for _, cidr := range pr.CaptureCIDRs {
+				prefix, err := netip.ParsePrefix(cidr)
+				if err != nil {
+					continue
+				}
+				family := "ip"
+				if prefix.Addr().Is6() {
+					if !p.IPv6 {
+						continue
+					}
+					family = "ip6"
+				}
+				fmt.Fprintf(&b, "add rule inet NexRouteTable %s%s %s saddr %s %s dport 53 counter redirect to :%d\n", chain, mac, family, prefix, proto, pr.Port)
+			}
 		}
 	}
 	return b.String()

@@ -25,9 +25,9 @@ func TestIntegratedPolicyAndMAC(t *testing.T) {
 	raw := object{"dns": object{"rules": []object{
 		{"action": "reject", "query_type": "HTTPS"},
 		{"action": "route", "server": "dns-server", "domain": []string{"exception.ru"}},
-		{"action": "route", "server": "dnsmasq-server", "inbound": clientInbound, "source_mac_address": []string{"02:00:00:00:00:12"}, "domain_regex": []string{`\.ru$`}},
-		{"action": "route", "server": "dnsmasq-server", "inbound": clientInbound, "source_mac_address": []string{"02:00:00:00:00:12"}, "rule_set": "ru", "rule_set_domain_only": true},
-		{"action": "route", "server": "dnsmasq-server", "source_ip_cidr": "2001:db8::5", "domain_suffix": []string{"test.example"}},
+		{"__native_direct": true, "action": "route", "server": "dnsmasq-server", "inbound": clientInbound, "source_mac_address": []string{"02:00:00:00:00:12"}, "domain_regex": []string{`\.ru$`}},
+		{"__native_direct": true, "action": "route", "server": "dnsmasq-server", "inbound": clientInbound, "source_mac_address": []string{"02:00:00:00:00:12"}, "rule_set": "ru", "rule_set_domain_only": true},
+		{"__native_direct": true, "action": "route", "server": "dnsmasq-server", "inbound": clientInbound, "source_ip_cidr": "2001:db8::5", "domain_suffix": []string{"test.example"}},
 		{"action": "route", "server": "dns-server", "inbound": []string{clientInbound, systemInbound}},
 	}}, "route": object{"rules": []object{{"action": "sniff", "inbound": []string{clientInbound, systemInbound}}}, "rule_set": []object{{"type": "local", "format": "source", "tag": "ru", "path": set}}}, "inbounds": []object{}}
 	if e := jsonFile(in, raw); e != nil {
@@ -173,9 +173,9 @@ func TestTransparentOriginalIP(t *testing.T) {
 
 func TestRedirectPlanProtocolGate(t *testing.T) {
 	p := relayPlan{Profiles: []relayProfile{
-		{MAC: "02:00:00:00:00:12", Inbound: clientInbound, Port: 16100},
-		{Inbound: clientInbound, Port: 16101},
-		{Inbound: systemInbound, Port: 16102},
+		{MAC: "02:00:00:00:00:12", Inbound: clientInbound, Port: 16100, CaptureAll: true},
+		{Inbound: clientInbound, Port: 16101, CaptureAll: true},
+		{Inbound: systemInbound, Port: 16102, CaptureAll: true},
 	}}
 	script := redirectPlan(p)
 	for _, chain := range []string{"direct_dns_client", "direct_dns_system"} {
@@ -225,5 +225,29 @@ add rule inet NexRouteTable direct_dns_guard jump direct_dns_profiles
 	cmd.Stdin = strings.NewReader(base + script)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("kernel rejected generated rules: %v\n%s\n%s", err, out, script)
+	}
+}
+
+func TestRedirectOnlyExplicitDirectDevices(t *testing.T) {
+	p := relayPlan{IPv6: true, Profiles: []relayProfile{
+		{MAC: "02:00:00:00:00:12", Inbound: clientInbound, Port: 16100, CaptureAll: true},
+		{MAC: "02:00:00:00:00:34", Inbound: clientInbound, Port: 16101},
+		{Inbound: clientInbound, Port: 16102, CaptureCIDRs: []string{"192.0.2.5/32", "2001:db8::5/128"}},
+		{Inbound: systemInbound, Port: 16103},
+	}}
+	script := redirectPlan(p)
+	for _, fragment := range []string{
+		"ether saddr 02:00:00:00:00:12 tcp dport 53 counter redirect to :16100",
+		"ip saddr 192.0.2.5/32 udp dport 53 counter redirect to :16102",
+		"ip6 saddr 2001:db8::5/128 tcp dport 53 counter redirect to :16102",
+	} {
+		if !strings.Contains(script, fragment) {
+			t.Fatalf("missing scoped redirect: %s", fragment)
+		}
+	}
+	for _, fragment := range []string{"redirect to :16101", "redirect to :16103", "direct_dns_client tcp dport 53", "direct_dns_client udp dport 53"} {
+		if strings.Contains(script, fragment) {
+			t.Fatalf("unexpected unscoped redirect: %s", fragment)
+		}
 	}
 }

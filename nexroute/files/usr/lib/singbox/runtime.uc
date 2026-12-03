@@ -118,13 +118,24 @@ function write_config(checked) {
         exec.log("warn", "No IPv4 address found on the LAN, so the Clash API listens on 127.0.0.1 only; set nexroute.settings.service_listen_address to choose one");
 
     let text;
+    let context = { service_address: address, native_direct_rules: [] };
     try {
-        text = sprintf("%J\n", generator.build({ service_address: address }));
+        text = sprintf("%J\n", generator.build(context));
     }
     catch (e) {
         die("Failed to generate the sing-box configuration: " + e.message);
     }
-    text = direct_dns.prepare(text, values);
+    let original = text;
+    try {
+        text = direct_dns.prepare(text, values, context.native_direct_rules);
+        if (text != original)
+            check(text);
+    }
+    catch (e) {
+        direct_dns.discard_pending();
+        exec.log("warn", "Native Direct DNS unavailable; using normal DNS: " + e.message);
+        text = original;
+    }
     let unchanged = fs.readfile(path) == text;
     if (checked || !unchanged)
         check(text);

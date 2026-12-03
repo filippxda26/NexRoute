@@ -19,12 +19,21 @@ function spec() {
         pid_file: PID, env: {} };
 }
 
-function prepare(text, settings) {
+function prepare(text, settings, direct_rules) {
     fs.unlink(PENDING);
     if (!common.bool_option(settings, "direct_dns_native", false))
         return text;
     let config = common.parse_json(text);
-    if (length(filter(config?.outbounds ?? [], (o) => o.tag == "direct-system-dns-out")) == 0)
+    let scoped = false;
+    for (let i in direct_rules ?? []) {
+        let rule = config.dns.rules[i];
+        if (rule?.source_mac_address != null || rule?.source_ip_cidr != null ||
+            (type(rule?.inbound) == "array" && length(rule.inbound) == 1 && rule.inbound[0] == "system-dns-in")) {
+            rule.__native_direct = true;
+            scoped = true;
+        }
+    }
+    if (!scoped)
         return text;
     if (((fs.stat(BIN)?.mode ?? 0) & 0111) == 0)
         die("Native Direct DNS requires /usr/bin/nexroute-direct-dns for the router architecture");
@@ -34,7 +43,7 @@ function prepare(text, settings) {
         die("Cannot create the native Direct DNS runtime directory");
     let input = DIR + "/input.json";
     let output = DIR + "/core.json";
-    if (!common.write_file_atomic(input, text))
+    if (!common.write_file_atomic(input, sprintf("%J\n", config)))
         die("Cannot stage the native Direct DNS input");
     let interval = common.bool_option(settings, "list_update_enabled", true)
         ? common.option(settings, "update_interval", "1d") : "off";
@@ -134,4 +143,6 @@ function activate() {
     return true;
 }
 
-return { prepare, active, changed, ensure_routes, stop_worker, activate };
+function discard_pending() { fs.unlink(PENDING); }
+
+return { prepare, active, changed, ensure_routes, stop_worker, activate, discard_pending };

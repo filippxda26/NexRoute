@@ -1970,8 +1970,13 @@ function build(context) {
     for (let section in sections)
         add_outbound_for_section(config, section);
     add_service_route_rules(config, sections);
-    for (let section in sections)
+    for (let section in sections) {
+        let start = length(config.dns.rules);
         add_route_for_section(config, section);
+        if (option(section, "action", "") == "direct")
+            for (let i = start; i < length(config.dns.rules); i++)
+                config.dns.rules[i].__native_direct = true;
+    }
     add_static_hosts_dns_rule(config, static_hosts);
     add_fully_routed_fakeip_fallback(config, sections);
     add_source_aware_dns_fallback(config);
@@ -1983,6 +1988,10 @@ function build(context) {
 
     assert_unique_outbound_tags(config);
     assert_compatible_wireguard_endpoints(config);
+    if (type(context.native_direct_rules) == "array")
+        for (let i = 0; i < length(config.dns.rules); i++)
+            if (config.dns.rules[i].__native_direct)
+                push(context.native_direct_rules, i);
     return strip_internal_fields(config);
 }
 
