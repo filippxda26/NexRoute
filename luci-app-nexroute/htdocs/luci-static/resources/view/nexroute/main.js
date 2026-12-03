@@ -36,7 +36,8 @@ var RESERVED_RUNTIME_TAGS = /* @__PURE__ */ new Set([
   "system6-in",
   "system-dns-in",
   "service-warp-in",
-  "direct-out"
+  "direct-out",
+  "direct-system-dns-out"
 ]);
 var DETOUR_TARGET_ACTIONS = ["connection"];
 var TAILSCALE_CONTROL_URL = "https://controlplane.tailscale.com";
@@ -30283,6 +30284,16 @@ function addDnsOptions(section2) {
     _("Extended FakeIP for fully routed devices"),
     _(
       "Use FakeIP for unmatched A and AAAA queries from fully proxied devices after checking real DNS answers against IP rules."
+    )
+  );
+  o.default = "0";
+  o.rmempty = false;
+  o = section2.option(
+    form.Flag,
+    "direct_dns_native",
+    _("Native Direct DNS (experimental)"),
+    _(
+      "Resolve matching Direct domains before sing-box. Requires the separately installed nexroute-direct-dns helper; unsupported rule sets stay in the core."
     )
   );
   o.default = "0";
