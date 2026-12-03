@@ -1386,14 +1386,21 @@ function add_section_dns_matcher_rule(config, section, matchers, rewrite_ttl) {
             query_type: [ "AAAA" ], match_response: true, ip_cidr: [ "::/0" ],
             action: "route", server: runtime_constants.FAKEIP_DNS_SERVER_TAG, rewrite_ttl
         });
-        // Only a matching probe can reach this terminal rule. Return its
-        // NODATA/NXDOMAIN response as-is; if evaluation failed, respond fails
-        // rather than falling through to a lower section or inventing IPv6.
+        // Preserve NODATA/NXDOMAIN as-is, but never call respond when the
+        // upstream exchange failed and there is no evaluated response.
         let response = copy_matchers(probe);
         delete response.server;
         delete response.rewrite_ttl;
         response.action = "respond";
+        response.match_response = true;
         push_dns_matcher_rule(config, response);
+        // Keep the original domain/device scope. A failed probe must not
+        // fall through to a lower section or synthesize an unverified IPv6.
+        let failure = copy_matchers(response);
+        delete failure.match_response;
+        failure.action = "predefined";
+        failure.rcode = "SERVFAIL";
+        push_dns_matcher_rule(config, failure);
     }
 }
 

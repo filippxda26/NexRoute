@@ -293,7 +293,15 @@ t.test("explicit section FakeIP synthesizes AAAA only after real IPv6 is found",
         }, "only the evaluated response's IPv6 addresses can trigger synthesis");
         t.eq([ response.action, response.server, response.query_type ], [ "respond", null, [ "AAAA" ] ]);
         t.ok(matches(response) && q.has(response.source_ip_cidr, source),
-            "empty answers and errors cannot fall through to a lower section");
+            "empty answers cannot fall through to a lower section");
+        t.eq(response.match_response, true, "respond requires a successful evaluation");
+        let failure = config.dns.rules[at + 4];
+        t.eq([ failure.action, failure.rcode, failure.query_type ], [ "predefined", "SERVFAIL", [ "AAAA" ] ]);
+        t.eq(failure.match_response, null, "failed evaluations have no response to match");
+        t.eq(failure.server, null);
+        t.eq(failure.rule_set_domain_only, probe.rule_set_domain_only);
+        t.ok(matches(failure) && q.has(failure.source_ip_cidr, source),
+            "upstream errors terminate only the matching section and device");
     }
     t.eq(config.dns.strategy, "prefer_ipv6");
 });
