@@ -12,3 +12,6 @@ meta mark & 0x04000000 == 0x04000000 counter accept comment "nexroute: TPROXY tr
 # inbound and reaches input as a DNAT-ed packet on the NexRoute DNS port. Nothing
 # else redirects to that port, and a query sent straight to it is not DNAT-ed.
 ct status dnat meta l4proto { tcp, udp } th dport 1603 counter accept comment "nexroute: redirected DNS"
+
+# Optional native DNS pre-router; its own input guard rejects non-DNAT and mismatched MAC profiles.
+ct status dnat ct original proto-dst 53 meta l4proto { tcp, udp } th dport 16100-16163 counter accept comment "nexroute: native Direct DNS"
