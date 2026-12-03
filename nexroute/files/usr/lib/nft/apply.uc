@@ -174,6 +174,12 @@ function add_base(settings, excluded_router, excluded) {
         add_rule("direct_dns_guard", [ "jump", "direct_dns_profiles" ]);
         add_rule("dns_redirect", [ "iifname", "@" + INTERFACES, "meta", "l4proto", "{ tcp, udp }", "th", "dport", "53", "jump", "direct_dns_client" ]);
     }
+    // REDIRECT can select a different IPv6 address on the incoming interface.
+    // A wildcard UDP listener may then reply from the original local address,
+    // missing the conntrack reply tuple. Keep the destination for local IPv6 DNS.
+    add_rule("dns_redirect", [ "iifname", "@" + INTERFACES, "meta", "nfproto", "ipv6",
+        "fib", "daddr", ".", "iif", "type", "local", "udp", "dport", "53", "counter",
+        "dnat", "to", ":" + singbox_constants.SOURCE_DNS_INBOUND_PORT ]);
     for (let proto in [ "tcp", "udp" ])
         add_rule("dns_redirect", [ "iifname", "@" + INTERFACES, proto, "dport", "53", "counter", "redirect", "to", ":" + singbox_constants.SOURCE_DNS_INBOUND_PORT ]);
 

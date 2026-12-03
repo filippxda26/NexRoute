@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"context"
 	"encoding/json"
 	"net"
@@ -172,7 +173,7 @@ func TestTransparentOriginalIP(t *testing.T) {
 }
 
 func TestRedirectPlanProtocolGate(t *testing.T) {
-	p := relayPlan{Profiles: []relayProfile{
+	p := relayPlan{IPv6: true, Profiles: []relayProfile{
 		{MAC: "02:00:00:00:00:12", Inbound: clientInbound, Port: 16100, CaptureAll: true},
 		{Inbound: clientInbound, Port: 16101, CaptureAll: true},
 		{Inbound: systemInbound, Port: 16102, CaptureAll: true},
@@ -201,6 +202,21 @@ func TestRedirectPlanProtocolGate(t *testing.T) {
 		if !strings.Contains(script, fragment) {
 			t.Fatalf("missing redirect %q", fragment)
 		}
+	}
+	for _, selector := range []string{"direct_dns_client ether saddr 02:00:00:00:00:12", "direct_dns_client"} {
+		port := 16101
+		if strings.Contains(selector, "ether") {
+			port = 16100
+		}
+		local := fmt.Sprintf("%s meta nfproto ipv6 fib daddr . iif type local udp dport 53 counter dnat to :%d", selector, port)
+		fallback := fmt.Sprintf("%s udp dport 53 counter redirect to :%d", selector, port)
+		if a, b := strings.Index(script, local), strings.Index(script, fallback); a < 0 || b < 0 || a >= b {
+			t.Fatalf("missing ordered local IPv6 DNS rule: %s", local)
+		}
+	}
+	p.IPv6 = false
+	if strings.Contains(redirectPlan(p), "fib daddr") {
+		t.Fatal("IPv4-only profile must not emit IPv6 DNAT")
 	}
 	// The ordinary unit test runs without root; CI also executes these exact
 	// generated rules using real nft in a fresh network namespace.
@@ -240,12 +256,13 @@ func TestRedirectOnlyExplicitDirectDevices(t *testing.T) {
 		"ether saddr 02:00:00:00:00:12 tcp dport 53 counter redirect to :16100",
 		"ip saddr 192.0.2.5/32 udp dport 53 counter redirect to :16102",
 		"ip6 saddr 2001:db8::5/128 tcp dport 53 counter redirect to :16102",
+		"ip6 saddr 2001:db8::5/128 meta nfproto ipv6 fib daddr . iif type local udp dport 53 counter dnat to :16102",
 	} {
 		if !strings.Contains(script, fragment) {
 			t.Fatalf("missing scoped redirect: %s", fragment)
 		}
 	}
-	for _, fragment := range []string{"redirect to :16101", "redirect to :16103", "direct_dns_client tcp dport 53", "direct_dns_client udp dport 53"} {
+	for _, fragment := range []string{"redirect to :16101", "redirect to :16103", "dnat to :16101", "dnat to :16103", "ip saddr 192.0.2.5/32 meta nfproto ipv6", "direct_dns_client tcp dport 53", "direct_dns_client udp dport 53"} {
 		if strings.Contains(script, fragment) {
 			t.Fatalf("unexpected unscoped redirect: %s", fragment)
 		}

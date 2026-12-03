@@ -70,6 +70,18 @@ t.test("the base table captures the source interfaces, FakeIP and the TProxy inb
         lacks(lines, absent);
 });
 
+t.test("local IPv6 UDP DNS keeps its destination address through NAT", () => {
+    let lines = script_lines({ settings: { source_network_interfaces: "br-lan lan2",
+        routing_excluded_ips: "2001:db8::5/128 @mac:02:00:00:00:00:ab", direct_dns_native: "1" } });
+    let local = T + "dns_redirect iifname @nexroute_interfaces meta nfproto ipv6 fib daddr . iif type local udp dport 53 counter dnat to :1603";
+    before(lines, T + "dns_redirect jump capture_pause", local, "pause precedes local DNS");
+    before(lines, T + "dns_redirect ip6 saddr @nexroute_excluded6 counter return", local, "IPv6 exclusions precede local DNS");
+    before(lines, T + "dns_redirect iifname @nexroute_interfaces ether saddr { 02:00:00:00:00:ab } counter return", local, "MAC exclusions precede local DNS");
+    before(lines, T + "dns_redirect iifname @nexroute_interfaces meta l4proto { tcp, udp } th dport 53 jump direct_dns_client", local, "native DNS profiles retain priority");
+    before(lines, local, T + "dns_redirect iifname @nexroute_interfaces udp dport 53 counter redirect to :1603", "nonlocal DNS still uses redirect");
+    has(lines, T + "dns_redirect iifname @nexroute_interfaces tcp dport 53 counter redirect to :1603");
+});
+
 t.test("a flow handed to sing-box stays captured whatever the sets hold, and a pause holds back what goes to it", () => {
     let lines = script_lines({ settings: { routing_excluded_ips: "192.168.1.50 @system" } });
     let held = (mark) => "ct direction original ct mark & " + mark + " == " + mark + " meta mark set " + mark + " counter accept";

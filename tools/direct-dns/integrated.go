@@ -751,6 +751,14 @@ func redirectPlan(p relayPlan) string {
 	for _, chain := range []string{"direct_dns_client", "direct_dns_system"} {
 		fmt.Fprintf(&b, "add rule inet NexRouteTable %s meta l4proto != @direct_dns_active return\n", chain)
 	}
+	// Keep the destination address of router-local IPv6 UDP DNS. REDIRECT
+	// otherwise may choose an address different from the UDP reply source.
+	addRedirect := func(chain, selectors, proto string, port int, ipv6 bool) {
+		if chain == "direct_dns_client" && ipv6 && proto == "udp" {
+			fmt.Fprintf(&b, "add rule inet NexRouteTable %s%s meta nfproto ipv6 fib daddr . iif type local udp dport 53 counter dnat to :%d\n", chain, selectors, port)
+		}
+		fmt.Fprintf(&b, "add rule inet NexRouteTable %s%s %s dport 53 counter redirect to :%d\n", chain, selectors, proto, port)
+	}
 	var macs []string
 	for _, pr := range p.Profiles {
 		if pr.MAC != "" {
@@ -775,7 +783,7 @@ func redirectPlan(p relayPlan) string {
 				mac = " ether saddr " + pr.MAC
 			}
 			if pr.CaptureAll {
-				fmt.Fprintf(&b, "add rule inet NexRouteTable %s%s %s dport 53 counter redirect to :%d\n", chain, mac, proto, pr.Port)
+				addRedirect(chain, mac, proto, pr.Port, p.IPv6)
 				continue
 			}
 			for _, cidr := range pr.CaptureCIDRs {
@@ -790,7 +798,7 @@ func redirectPlan(p relayPlan) string {
 					}
 					family = "ip6"
 				}
-				fmt.Fprintf(&b, "add rule inet NexRouteTable %s%s %s saddr %s %s dport 53 counter redirect to :%d\n", chain, mac, family, prefix, proto, pr.Port)
+				addRedirect(chain, fmt.Sprintf("%s %s saddr %s", mac, family, prefix), proto, pr.Port, p.IPv6 && family == "ip6")
 			}
 		}
 	}
