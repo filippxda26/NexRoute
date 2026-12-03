@@ -2,10 +2,31 @@
 
 The opt-in integration reads the generated DNS rules, pins supported remote/local rule sets to identical immutable JSON snapshots for the relay and sing-box, and applies DNS redirection only after the helper has opened its listeners. Matching Direct DNS queries go straight to the router resolver at 127.0.0.1:53. The original source address of fallback queries is retained with transparent sockets; MAC-specific listeners and matching DNS-rule aliases preserve the generated device rules. Existing sections and rule priority remain authoritative; unimplemented matching semantics stay in the core.
 
-Build a Linux binary for the router architecture from this directory (Go 1.22 or later, CGO_ENABLED=0). Install it as /usr/bin/nexroute-direct-dns with executable permissions, and install the OpenWrt conntrack utility. The normal NexRoute package is noarch and does not include this architecture-specific binary. Enable Native Direct DNS (experimental) in Settings → DNS, or set nexroute.settings.direct_dns_native to 1 and apply settings. It is off by default. Ports 16100–16163 and 16200–16263 and mark bit 0x20000000 are reserved in this mode.
+Build a Linux binary for the router architecture from this directory (Go 1.22 or later, CGO_ENABLED=0). Install it as /usr/bin/nexroute-direct-dns with executable permissions, and install the OpenWrt conntrack utility. The normal NexRoute package is noarch and does not include this architecture-specific binary. Starting with the 2.1.6 test build, the APK verification artifact and the manual release workflow also produce `nexroute-direct-dns_<version>_linux-<target>.tar.gz` archives with `DIRECT-DNS-SHA256SUMS`. The helper remains a separate optional installation. Enable Native Direct DNS (experimental) in Settings → DNS, or set nexroute.settings.direct_dns_native to 1 and apply settings. It is off by default. Ports 16100–16163 and 16200–16263 and mark bit 0x20000000 are reserved in this mode.
 
 Remote SRS sets are decoded using the installed sing-box rule-set decompile command. Supported flat domain and IP-only sets needed before the relevant Direct rules are downloaded directly, validated and pinned. Automatic reload checks follow the configured list refresh interval (at most one hour between checks); on failure the previous valid snapshot is retained. Rules requiring the configured proxy download detour or unsupported logical constraints remain in sing-box. Existing core provider updates for pinned sets are replaced by the helper's scheduled refresh; a manual reload checks the same refresh interval. Local snapshots are also refreshed on reload. Direct responses retain system DNS TTL rather than rewriting records. DNS over HTTPS or TLS sent directly by clients is not intercepted by this feature.
 
 The helper supervises activation using an expiring nftables set. When stopped, the existing capture remains available. Existing NAT connections may briefly need to reconnect; the lifecycle removes matching conntrack entries for the relay's old ports. This is not a production-ready release until full OpenWrt tests with the actual core and firewall pass.
 
 Tests: go test -race ./... . The optional TestTransparentOriginalIP requires an isolated network namespace with a marked local route for IPv4 and IPv6; it tests TCP/UDP with nonlocal IPv4, IPv6 and link-local IPv6 source addresses. The standalone -config mode is still available for independent testing.
+
+## Prebuilt helper targets
+
+Match the router's package architecture (shown by `cat /etc/apk/arch` on APK-based OpenWrt or `opkg print-architecture` on older versions), rather than the architecture of the computer or phone used to download the package.
+
+| OpenWrt CPU family | Helper target |
+| --- | --- |
+| x86_64 | amd64 |
+| i386_pentium4 | 386 |
+| aarch64_* | arm64 |
+| arm_cortex-a* (ARMv7 with VFP) | armv7 |
+| ARMv6 with VFP | armv6 |
+| ARMv5, little-endian | armv5 |
+| mipsel_* | mipsle-softfloat |
+| mips_* | mips-softfloat |
+| mips64el_* | mips64le-softfloat |
+| mips64_* | mips64-softfloat |
+| riscv64_* | riscv64 |
+| loongarch64_* | loong64 |
+
+Check CPU support separately; a helper build does not imply the required sing-box-forkop build exists or that the router has sufficient RAM/flash. Unsupported CPUs are not covered. The helper archives contain an executable named `nexroute-direct-dns`. Verify its archive using the corresponding line in DIRECT-DNS-SHA256SUMS before extracting and installing it. Rebuilding locally: `./build-release.sh 2.1.6 /absolute/output/path`. The test workflow does not publish an official release.

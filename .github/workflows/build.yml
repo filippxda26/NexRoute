@@ -81,11 +81,34 @@ jobs:
         run: |
           grep -q 'dns_https_records_enabled' luci-app-nexroute/htdocs/luci-static/resources/view/nexroute/main.js
 
+      - name: Set up Go for native DNS
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/direct-dns/go.mod
+          cache: false
+
+      - name: Test native Direct DNS
+        working-directory: tools/direct-dns
+        run: go test -race ./...
+
       - name: Build
         env:
           INSTALL_COMMAND: ${{ inputs.install_command }}
           TAG: ${{ github.ref_name }}
         run: ./build.sh "$TAG" "$PWD/release"
+
+      - name: Build native DNS helpers
+        env:
+          TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          tools/direct-dns/build-release.sh "$TAG" "$PWD/release"
+          (
+            cd release
+            cat DIRECT-DNS-SHA256SUMS >> SHA256SUMS
+            sha256sum DIRECT-DNS-SHA256SUMS >> SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
 
       - name: Upload the release files
         uses: actions/upload-artifact@v4.6.2
