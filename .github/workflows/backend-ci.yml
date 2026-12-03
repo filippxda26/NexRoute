@@ -7,6 +7,7 @@ on:
       - 'nexroute/Makefile'
       - 'build.sh'
       - 'tests/**'
+      - 'tools/direct-dns/**'
       # The packaging checks read the LuCI app's package scripts and bundle.
       - 'luci-app-nexroute/**'
       - '.github/workflows/build.yml'
@@ -19,6 +20,7 @@ on:
       - 'nexroute/Makefile'
       - 'build.sh'
       - 'tests/**'
+      - 'tools/direct-dns/**'
       - 'luci-app-nexroute/**'
       - '.github/workflows/build.yml'
       - '.github/workflows/backend-ci.yml'
@@ -61,3 +63,13 @@ jobs:
       - name: Run tests
         shell: bash
         run: tests/run.sh
+
+      - name: Set up Go for native DNS tests
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/direct-dns/go.mod
+          cache: false
+
+      - name: Test native Direct DNS
+        working-directory: tools/direct-dns
+        run: go test -race ./...

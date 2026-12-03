@@ -16,6 +16,7 @@ let runtime = require("singbox.runtime");
 let nft = require("nft.apply");
 let nft_state = require("nft.state");
 let rulesets = require("nft.ruleset_sync");
+let direct_dns = require("nft.direct_dns");
 let health = require("service.health");
 let lock = require("service.lock");
 let watch = require("service.singbox_watch");
@@ -223,6 +224,8 @@ function stop_runtime(keep_watcher) {
     if (!keep_watcher)
         watch.stop_worker();
     rulesets.stop_worker();
+    if (!direct_dns.stop_worker(true))
+        ok = false;
     if (!cleanup_network())
         ok = false;
     // The init script's stop has procd delete the service, and ubus complains of one it lacks.
@@ -316,6 +319,9 @@ function start_runtime() {
         log("error", "Failed to start the rule-set sync worker");
         return false;
     }
+
+    if (!direct_dns.activate())
+        log("warn", "Native Direct DNS unavailable; using the original DNS capture");
 
     fs.unlink(paths.planned_stop);
     if (fs.stat(paths.planned_stop) != null) {
@@ -489,6 +495,8 @@ function restore_routing() {
     if (lost) {
         try {
             nft.ensure_tproxy_routing();
+            if (!direct_dns.ensure_routes())
+                log("warn", "Failed to restore native Direct DNS routing");
             nft.route_bound_devices(runtime.bound_devices());
             log("info", "The WAN came up without NexRoute's routing; restored it");
         }
@@ -552,6 +560,9 @@ function reload_runtime(reason) {
     }
 
     let nft_changed = fs.readfile(paths.applied_nft) != built.script;
+    let relay_changed = direct_dns.changed() || ((nft_changed || config_changed || forced) && direct_dns.active());
+    if (relay_changed && !direct_dns.stop_worker(false))
+        return abort_reload("Failed to stop native Direct DNS worker", true);
     if (nft_changed) {
         rulesets.stop_worker();
         try {
@@ -583,7 +594,9 @@ function reload_runtime(reason) {
     if (worker_changed && !rulesets.start_worker())
         return abort_reload("Failed to start the rule-set sync worker", true);
 
-    if (nft_changed || config_changed || forced || worker_changed)
+    if (relay_changed && !direct_dns.activate())
+        log("warn", "Native Direct DNS unavailable; using the original DNS capture");
+    if (nft_changed || config_changed || forced || worker_changed || relay_changed)
         log("info", "Configuration applied");
     else
         log("info", "Configuration already applied; nothing changed");

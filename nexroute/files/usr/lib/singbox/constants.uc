@@ -29,6 +29,7 @@ const SERVICE_MIXED_INBOUND_ADDRESS = "127.0.0.1";
 const WARP_PROFILES_MIXED_INBOUND_TAG = "service-warp-in";
 const WARP_PROFILES_MIXED_INBOUND_PORT = 4536;
 const DIRECT_OUTBOUND_TAG = "direct-out";
+const DIRECT_SYSTEM_DNS_OUTBOUND_TAG = "direct-system-dns-out";
 const CLASH_API_CONTROLLER_PORT = 9090;
 const CLASH_API_UI_DIRECTORY = "ui";
 // The mark sing-box puts on its own traffic is the one the nft table lets pass.
@@ -111,7 +112,8 @@ const RESERVED_TAGS = {
     [SYSTEM_TPROXY_INBOUND6_TAG]: true,
     [SYSTEM_DNS_INBOUND_TAG]: true,
     [WARP_PROFILES_MIXED_INBOUND_TAG]: true,
-    [DIRECT_OUTBOUND_TAG]: true
+    [DIRECT_OUTBOUND_TAG]: true,
+    [DIRECT_SYSTEM_DNS_OUTBOUND_TAG]: true
 };
 
 function as_string(value) {
@@ -173,6 +175,7 @@ return {
     WARP_PROFILES_MIXED_INBOUND_TAG,
     WARP_PROFILES_MIXED_INBOUND_PORT,
     DIRECT_OUTBOUND_TAG,
+    DIRECT_SYSTEM_DNS_OUTBOUND_TAG,
     CLASH_API_CONTROLLER_PORT,
     CLASH_API_UI_DIRECTORY,
     OUTBOUND_MARK,

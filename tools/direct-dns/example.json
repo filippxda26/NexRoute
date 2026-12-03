@@ -1,0 +1,26 @@
+{
+  "mark": 0,
+  "profiles": [
+    {
+      "listen": "127.0.0.1:16100",
+      "system": "127.0.0.1:53",
+      "fallback": "127.0.0.1:1603",
+      "allow_sources": [
+        "127.0.0.0/8"
+      ],
+      "rules": [
+        {
+          "action": "direct",
+          "domain_regex": [
+            "\\.(ru|su|xn--p1ai)$"
+          ],
+          "domain_suffix": [
+            "tbank-online.com",
+            "yandex.net",
+            "tildacdn.com"
+          ]
+        }
+      ]
+    }
+  ]
+}

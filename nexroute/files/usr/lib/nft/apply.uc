@@ -163,6 +163,17 @@ function add_base(settings, excluded_router, excluded) {
     add_chain("dns_redirect", "{ type nat hook prerouting priority " + constants.NFT_DNS_REDIRECT_PRIORITY + "; policy accept; }");
     add_rule("dns_redirect", [ "jump", PAUSE_CHAIN ]);
     add_excluded_returns("dns_redirect", excluded);
+    if (common.bool_option(settings, "direct_dns_native", false)) {
+        add_set("direct_dns_active", "{ type inet_proto; flags timeout; timeout 15s; }");
+        add_chain("direct_dns_client", "{ }");
+        add_chain("direct_dns_system", "{ }");
+        add_chain("direct_dns_profiles", "{ }");
+        add_chain("direct_dns_guard", "{ type filter hook input priority -1; policy accept; }");
+        add_rule("direct_dns_guard", [ "iifname", "!=", "lo", "meta", "l4proto", "{ tcp, udp }", "th", "dport", "16100-16163", "ct", "status", "!=", "dnat", "drop" ]);
+        add_rule("direct_dns_guard", [ "iifname", "!=", "lo", "meta", "l4proto", "{ tcp, udp }", "th", "dport", "16100-16163", "ct", "original", "proto-dst", "!=", "53", "drop" ]);
+        add_rule("direct_dns_guard", [ "jump", "direct_dns_profiles" ]);
+        add_rule("dns_redirect", [ "iifname", "@" + INTERFACES, "meta", "l4proto", "{ tcp, udp }", "th", "dport", "53", "jump", "direct_dns_client" ]);
+    }
     for (let proto in [ "tcp", "udp" ])
         add_rule("dns_redirect", [ "iifname", "@" + INTERFACES, proto, "dport", "53", "counter", "redirect", "to", ":" + singbox_constants.SOURCE_DNS_INBOUND_PORT ]);
 
@@ -315,15 +326,18 @@ function add_fakeip_output() {
 
 // Only loopback is captured, so the resolver's upstream queries never come back here;
 // sing-box marks its own sockets, so its queries to the resolver pass.
-function add_router_dns(excluded_router) {
+function add_router_dns(excluded_router, settings) {
     add_chain("system_dns_redirect", "{ type nat hook output priority " + constants.NFT_SYSTEM_DNS_REDIRECT_PRIORITY + "; policy accept; }");
     add_rule("system_dns_redirect", [ "jump", PAUSE_CHAIN ]);
     if (excluded_router)
         add_rule("system_dns_redirect", [ "counter", "return" ]);
     add_rule("system_dns_redirect", [ "meta", "mark", "!=", "0", "return" ]);
     for (let address in [ [ "ip", "127.0.0.1" ], [ "ip6", "::1" ] ])
-        for (let proto in [ "tcp", "udp" ])
+        for (let proto in [ "tcp", "udp" ]) {
+            if (common.bool_option(settings, "direct_dns_native", false))
+                add_rule("system_dns_redirect", [ address[0], "daddr", address[1], proto, "dport", "53", "jump", "direct_dns_system" ]);
             add_rule("system_dns_redirect", [ address[0], "daddr", address[1], proto, "dport", "53", "counter", "redirect", "to", ":" + singbox_constants.SYSTEM_DNS_INBOUND_PORT ]);
+        }
 }
 
 function fill_section_sets(section, m) {
@@ -357,7 +371,7 @@ function build() {
     for (let entry in planned.sections)
         add_section_rules(entry.matchers);
     add_fakeip_output();
-    add_router_dns(excluded.router);
+    add_router_dns(excluded.router, settings);
     for (let entry in planned.sections)
         fill_section_sets(entry.section, entry.matchers);
 

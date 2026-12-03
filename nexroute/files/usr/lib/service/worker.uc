@@ -13,7 +13,7 @@ function recorded_pid(worker) {
 
 function is_worker(worker, pid) {
     return common.pid_alive(pid) &&
-        index(fs.readfile("/proc/" + pid + "/cmdline") ?? "", "\0" + join("\0", worker.command) + "\0") >= 0;
+        index("\0" + (fs.readfile("/proc/" + pid + "/cmdline") ?? ""), "\0" + join("\0", worker.command) + "\0") >= 0;
 }
 
 function payload(worker) {

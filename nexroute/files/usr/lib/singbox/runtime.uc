@@ -1,4 +1,5 @@
 let fs = require("fs");
+let direct_dns = require("nft.direct_dns");
 let common = require("core.common");
 let exec = require("core.exec");
 let netstat = require("core.netstat");
@@ -123,6 +124,7 @@ function write_config(checked) {
     catch (e) {
         die("Failed to generate the sing-box configuration: " + e.message);
     }
+    text = direct_dns.prepare(text, values);
     let unchanged = fs.readfile(path) == text;
     if (checked || !unchanged)
         check(text);
