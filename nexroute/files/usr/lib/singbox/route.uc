@@ -57,7 +57,9 @@ function target(section, outbound_tag_name) {
     let action = option(section, "action", "");
     if (connections.is_connections_action(action))
         return { action: "route", outbound: outbound_tag_name };
-    if (action == "bypass" || action == "direct")
+    if (action == "direct")
+        return { action: "route", outbound: runtime_constants.DIRECT_SYSTEM_DNS_OUTBOUND_TAG };
+    if (action == "bypass")
         return { action: "route", outbound: runtime_constants.DIRECT_OUTBOUND_TAG };
     if (action == "block")
         return { action: "reject" };

@@ -1768,7 +1768,19 @@ function add_outbound_for_section(config, section) {
 
     if (connections.is_connections_action(action))
         add_connections_outbound(config, section);
-    else if (action == "bypass" || action == "direct") {
+    else if (action == "direct") {
+        // A captured connection may still carry a domain (e.g. a cached FakeIP).
+        // Do not let its dialer use route.default_domain_resolver, which can be
+        // the main DNS or bootstrap even after a Direct section matched.
+        for (let outbound in config.outbounds)
+            if (outbound.tag == runtime_constants.DIRECT_SYSTEM_DNS_OUTBOUND_TAG)
+                return;
+        push(config.outbounds, {
+            type: "direct", tag: runtime_constants.DIRECT_SYSTEM_DNS_OUTBOUND_TAG,
+            domain_resolver: runtime_constants.DNSMASQ_DNS_SERVER_TAG
+        });
+    }
+    else if (action == "bypass") {
         /* route-only action */
     }
     else if (action == "block") {

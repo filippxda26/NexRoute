@@ -398,8 +398,40 @@ t.test("Direct resolves domains and whole devices through the router resolver, u
     t.ok(q.dns_rule(config, (r) => r.server == "dnsmasq-server" && q.has(r.source_ip_cidr, "192.168.1.44/32")) != null);
     t.ok(q.dns_rule(config, (r) => r.server == "dnsmasq-server" && q.has(r.source_ip_cidr, "2001:db8::44/128")) != null);
     t.ok(q.dns_rule(config, (r) => r.server == "dns-server" && q.has(r.domain_suffix, "example.org")) != null);
-    t.ok(q.route_rule(config, (r) => r.outbound == "direct-out" && q.has(r.domain_suffix, "ozone.ru")) != null,
+    t.ok(q.route_rule(config, (r) => r.outbound == "direct-system-dns-out" && q.has(r.domain_suffix, "ozone.ru")) != null,
         "already intercepted connections still go direct");
+    t.eq(q.outbound(config, "direct-system-dns-out").domain_resolver, "dnsmasq-server");
+    t.eq(q.outbound(config, "direct-out").domain_resolver, null, "Bypass and ordinary direct traffic keep the default resolver");
+    t.eq(length(filter(config.outbounds, (o) => o.tag == "direct-system-dns-out")), 1);
+});
+
+t.test("Direct rule sets and regex use the system DNS for queries and captured connections", () => {
+    let mac = "02:00:00:00:00:12";
+    let regex = "\\.ru$";
+    let url = "https://example.com/ru.srs";
+    let config = build({ settings: { ...DNS, dns_strategy: "prefer_ipv6", fakeip_fully_routed: "1", dns_https_records_enabled: "1" }, section: [
+        { ".name": "ru", action: "direct", destinations: "regex:" + regex,
+            source_ip_cidr: [ "@mac:" + mac ], rule_set: [ url ] },
+        { ".name": "vpn", action: "connection", fully_routed_ips: [ "@mac:" + mac ],
+            outbound_jsons: [ "{\"type\":\"direct\",\"tag\":\"fixture\"}" ] }
+    ] });
+    let tag = q.ruleset_url(config, url).tag;
+    let domain = q.dns_rule(config, (r) => q.has(r.domain_regex, regex) && q.has(r.source_mac_address, mac));
+    let set = q.dns_rule(config, (r) => q.has(r.rule_set, tag) && q.has(r.source_mac_address, mac) && r.rule_set_domain_only == true);
+    t.ok(domain != null && set != null);
+    for (let rule in [ domain, set ]) {
+        t.eq([ rule.action, rule.server, rule.query_type ], [ "route", "dnsmasq-server", null ]);
+    }
+    let fallback = q.dns_rule_index(config, (r) => r.action == "evaluate" && q.has(r.source_mac_address, mac));
+    t.ok(fallback >= 0);
+    t.ok(q.dns_rule_index(config, (r) => q.has(r.domain_regex, regex)) < fallback);
+    t.ok(q.dns_rule_index(config, (r) => q.has(r.rule_set, tag) && r.rule_set_domain_only == true) < fallback);
+    let out = q.outbound(config, "direct-system-dns-out");
+    t.eq([ out.type, out.domain_resolver, config.dns.strategy ], [ "direct", "dnsmasq-server", "prefer_ipv6" ]);
+    t.ok(q.route_rule(config, (r) => r.outbound == out.tag && q.has(r.domain_regex, regex) && q.has(r.source_mac_address, mac)) != null);
+    t.ok(q.route_rule(config, (r) => r.outbound == out.tag && r.type == "logical" &&
+        length(filter(r.rules, (child) => q.has(child.rule_set, tag))) > 0 &&
+        length(filter(r.rules, (child) => q.has(child.source_mac_address, mac))) > 0) != null);
 });
 
 t.test("quality DNS probes address individual real transports only on the private diagnostic inbound", () => {
