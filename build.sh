@@ -12,6 +12,8 @@ release.json and SHA256SUMS. The version must use x.y.z format.
 
 INSTALL_COMMAND, when set, goes into release.json as install_command: the release installs
 only with that command, and the Components tab shows it instead of installing the release.
+NEXROUTE_ALL_IN_ONE=1 also builds a universal APK with the LuCI app, Russian
+translation and native DNS helpers. Requires Go and more router storage.
 EOF
 }
 
@@ -610,7 +612,8 @@ build_apk_package() {
     -s "post-install:${temp_scripts}/${script_prefix}-post-install.sh" \
     -s "pre-deinstall:${temp_scripts}/${script_prefix}-pre-deinstall.sh" \
     -s "pre-upgrade:${temp_scripts}/${script_prefix}-pre-upgrade.sh" \
-    -s "post-upgrade:${temp_scripts}/${script_prefix}-post-upgrade.sh"
+    -s "post-upgrade:${temp_scripts}/${script_prefix}-post-upgrade.sh" \
+    "${@:11}"
 }
 
 verify_ipk_metadata() {
@@ -653,6 +656,75 @@ verify_apk_metadata() {
     luci-i18n-nexroute-ru) grep -q "^[[:space:]]*- luci-app-nexroute>=${expected_version}$" "$dump_file" ;;
   esac
   rm -f "$dump_file"
+}
+
+# Optional monolithic APK, kept separate from the legacy split update assets.
+build_all_in_one_apk() {
+  local apk_bin="$1" backend_root="$2" app_root="$3" i18n_root="$4" scripts_dir="$5" output_dir="$6"
+  local combined="$BUILD_DIR/manual/all-in-one-root"
+  local assets="$combined/usr/share/nexroute-direct-dns"
+  local hooks="$assets/hooks"
+  local selected="$combined/usr/lib/nexroute-direct-dns/selected"
+
+  "$ROOT_DIR/tools/direct-dns/build-release.sh" "$RELEASE_VERSION" "$output_dir"
+  "$ROOT_DIR/tools/direct-dns/test-select-helper.sh"
+  rm -rf "$combined"
+  make_dir "$combined"
+  cp -a "$backend_root/." "$app_root/." "$i18n_root/." "$combined/"
+  # The combined package owns these files; do not retain split package lists.
+  rm -rf "$combined/lib/apk/packages"
+  make_dir "$assets" "$hooks" "$selected"
+  cp "$output_dir"/nexroute-direct-dns_"$RELEASE_VERSION"_linux-*.tar.gz "$assets/"
+  cp "$output_dir/DIRECT-DNS-SHA256SUMS" "$assets/"
+  install -m 0755 "$ROOT_DIR/tools/direct-dns/select-helper.sh" "$assets/select-helper.sh"
+  cp "$scripts_dir"/backend-*.sh "$hooks/"
+  ln -s ../lib/nexroute-direct-dns/selected/nexroute-direct-dns "$combined/usr/bin/nexroute-direct-dns"
+  printf '%s\n' "$RELEASE_VERSION" > "$assets/version"
+
+  cp "$scripts_dir/backend-pre-install.sh" "$scripts_dir/combined-pre-install.sh"
+  cp "$scripts_dir/backend-pre-upgrade.sh" "$scripts_dir/combined-pre-upgrade.sh"
+  cat > "$scripts_dir/combined-post-install.sh" <<'EOF'
+#!/bin/sh
+set -e
+[ -z "${IPKG_INSTROOT:-}" ] || exit 0
+assets=/usr/share/nexroute-direct-dns
+arch=$(apk --print-arch 2>/dev/null || cat /etc/apk/arch)
+"$assets/select-helper.sh" "$arch" "$assets" /usr/lib/nexroute-direct-dns/selected/nexroute-direct-dns
+"$assets/hooks/backend-post-install.sh"
+# Execute the same LuCI defaults as the split packages, without enabling the
+# backend service on a fresh install through default_postinst's init handling.
+for script in /etc/uci-defaults/50_luci-nexroute /etc/uci-defaults/luci-i18n-nexroute-ru; do
+    [ -f "$script" ] || continue
+    (cd /etc/uci-defaults && sh "$script") && rm -f "$script"
+done
+exit 0
+EOF
+  cp "$scripts_dir/combined-post-install.sh" "$scripts_dir/combined-post-upgrade.sh"
+  cat > "$scripts_dir/combined-pre-deinstall.sh" <<'EOF'
+#!/bin/sh
+[ -z "${IPKG_INSTROOT:-}" ] || exit 0
+/usr/share/nexroute-direct-dns/hooks/backend-pre-deinstall.sh
+rm -f /usr/lib/nexroute-direct-dns/selected/nexroute-direct-dns
+exit 0
+EOF
+  chmod 0755 "$scripts_dir"/combined-*.sh
+  generate_apk_metadata_files "nexroute" "$combined" "/etc/config/nexroute"
+  build_apk_package "$apk_bin" "nexroute" "$APK_INTERNAL_VERSION" \
+    "$BACKEND_DESCRIPTION (with LuCI, Russian translation and native DNS)" \
+    "$BACKEND_DEPENDS_APK luci-base conntrack" "$combined" "$scripts_dir" combined \
+    "$output_dir/nexroute_${RELEASE_VERSION}.apk" "$MAINTAINER" \
+    -I "provides:luci-app-nexroute=${RELEASE_VERSION} luci-i18n-nexroute-ru=${RELEASE_VERSION}" \
+    -I "replaces:luci-app-nexroute luci-i18n-nexroute-ru"
+  verify_apk_metadata "$apk_bin" "$output_dir/nexroute_${RELEASE_VERSION}.apk" nexroute "$APK_INTERNAL_VERSION"
+  local dump="$BUILD_DIR/manual/combined-metadata.txt"
+  "$apk_bin" adbdump "$output_dir/nexroute_${RELEASE_VERSION}.apk" > "$dump"
+  grep -Fq "luci-app-nexroute=${RELEASE_VERSION}" "$dump"
+  grep -Fq "luci-i18n-nexroute-ru=${RELEASE_VERSION}" "$dump"
+  grep -Fq "nexroute-direct-dns" "$dump"
+  test -s "$combined/www/luci-static/resources/view/nexroute/main.js"
+  test -s "$combined/usr/lib/lua/luci/i18n/nexroute.ru.lmo"
+  test -L "$combined/usr/bin/nexroute-direct-dns"
+  (cd "$assets" && sha256sum -c DIRECT-DNS-SHA256SUMS)
 }
 
 cleanup_work_dir() {
@@ -730,7 +802,8 @@ main() {
   output_dir="$OUTPUT_DIR"
   mkdir -p "$output_dir"
   rm -f "$output_dir"/nexroute_* "$output_dir"/luci-app-nexroute_* "$output_dir"/luci-i18n-nexroute-ru_* \
-    "$output_dir/install.sh" "$output_dir/release.json" "$output_dir/SHA256SUMS"
+    "$output_dir/install.sh" "$output_dir/release.json" "$output_dir/SHA256SUMS" \
+    "$output_dir"/nexroute-direct-dns_*.tar.gz "$output_dir/DIRECT-DNS-SHA256SUMS"
 
   ipk_archive="$(download_sdk_archive "$IPK_SDK_URL")"
   apk_archive="$(download_sdk_archive "$APK_SDK_URL")"
@@ -828,7 +901,13 @@ main() {
   verify_apk_metadata "$apk_bin" "$output_dir/luci-app-nexroute_${RELEASE_VERSION}_all.apk" "luci-app-nexroute" "$APK_INTERNAL_VERSION"
   verify_apk_metadata "$apk_bin" "$output_dir/luci-i18n-nexroute-ru_${RELEASE_VERSION}_all.apk" "luci-i18n-nexroute-ru" "$APK_INTERNAL_VERSION"
 
+  if [[ "${NEXROUTE_ALL_IN_ONE:-0}" == 1 ]]; then
+    build_all_in_one_apk "$apk_bin" "$backend_root" "$app_root" "$i18n_root" "$apk_scripts" "$output_dir"
+  fi
   write_release_files "$output_dir"
+  if [[ "${NEXROUTE_ALL_IN_ONE:-0}" == 1 ]]; then
+    (cd "$output_dir" && cat DIRECT-DNS-SHA256SUMS >> SHA256SUMS && sha256sum DIRECT-DNS-SHA256SUMS >> SHA256SUMS && sha256sum -c SHA256SUMS)
+  fi
   cleanup_work_dir
   print_summary "$output_dir"
 }

@@ -95,20 +95,7 @@ jobs:
         env:
           INSTALL_COMMAND: ${{ inputs.install_command }}
           TAG: ${{ github.ref_name }}
-        run: ./build.sh "$TAG" "$PWD/release"
-
-      - name: Build native DNS helpers
-        env:
-          TAG: ${{ github.ref_name }}
-        shell: bash
-        run: |
-          tools/direct-dns/build-release.sh "$TAG" "$PWD/release"
-          (
-            cd release
-            cat DIRECT-DNS-SHA256SUMS >> SHA256SUMS
-            sha256sum DIRECT-DNS-SHA256SUMS >> SHA256SUMS
-            sha256sum -c SHA256SUMS
-          )
+        run: NEXROUTE_ALL_IN_ONE=1 ./build.sh "$TAG" "$PWD/release"
 
       - name: Upload the release files
         uses: actions/upload-artifact@v4.6.2
