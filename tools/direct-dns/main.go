@@ -292,7 +292,11 @@ func exchange(network, target string, source netip.Addr, mark int, msg []byte) (
 	return exchangeMode(network, target, source, mark, msg, false)
 }
 func exchangeMode(network, target string, source netip.Addr, mark int, msg []byte, transparent bool) ([]byte, error) {
-	d := net.Dialer{Timeout: 3 * time.Second}
+	return exchangeModeTimeout(network, target, source, mark, msg, transparent, 10*time.Second)
+}
+func exchangeModeTimeout(network, target string, source netip.Addr, mark int, msg []byte, transparent bool, timeout time.Duration) ([]byte, error) {
+	deadline := time.Now().Add(timeout)
+	d := net.Dialer{Deadline: deadline}
 	if source.IsValid() {
 		ip := net.IP(source.AsSlice())
 		if network == "udp" {
@@ -309,7 +313,7 @@ func exchangeMode(network, target string, source netip.Addr, mark int, msg []byt
 		return nil, err
 	}
 	defer c.Close()
-	c.SetDeadline(time.Now().Add(10 * time.Second))
+	c.SetDeadline(deadline)
 	var response []byte
 	if network == "tcp" {
 		if err = writeFrame(c, msg); err == nil {

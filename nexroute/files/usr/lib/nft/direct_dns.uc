@@ -16,7 +16,7 @@ const TABLE = constants.RT_TABLE_NAME;
 
 function spec() {
     return { name: "nexroute-direct-dns", command: [ BIN, "integrated", "run", ACTIVE, PID ],
-        pid_file: PID, env: {} };
+        pid_file: PID, env: {}, respawn: false };
 }
 
 function prepare(text, settings, direct_rules) {
@@ -139,7 +139,8 @@ function activate() {
         remove_routes();
         return false;
     }
-    clear_connections(null, true);
+    // Do not reset ordinary DNS flows of unrelated devices. Existing flows
+    // naturally pick up the scoped redirect after their conntrack entry expires.
     return true;
 }
 

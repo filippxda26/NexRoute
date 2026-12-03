@@ -251,3 +251,11 @@ func TestRedirectOnlyExplicitDirectDevices(t *testing.T) {
 		}
 	}
 }
+
+func TestHealthQuestion(t *testing.T) {
+	msg := healthQuestion(healthName)
+	name, ok := question(msg)
+	if !ok || name != healthName || qtype(msg) != 1 {
+		t.Fatal("invalid health query", name, ok)
+	}
+}

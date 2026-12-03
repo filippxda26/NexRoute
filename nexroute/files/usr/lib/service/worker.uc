@@ -20,9 +20,10 @@ function payload(worker) {
     let instance = {
         command: worker.command,
         env: worker.env ?? {},
-        respawn: [ "3600", "5", "0" ],
         stderr: true
     };
+    if (worker.respawn != false)
+        instance.respawn = [ "3600", "5", "0" ];
     if (worker.data != null)
         instance.data = worker.data;
     return { name: worker.name, instances: { [worker.instance ?? "worker"]: instance } };

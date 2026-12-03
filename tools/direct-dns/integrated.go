@@ -51,6 +51,7 @@ type relayPlan struct {
 type policy struct {
 	plan  relayPlan
 	rules []compiledRule
+	failures chan error
 }
 type compiledRule struct {
 	raw     object
@@ -592,6 +593,16 @@ func prepareIntegrated(input, output, planPath, cache string, period time.Durati
 	if e != nil {
 		return e
 	}
+	var probeInbounds []string
+	for _, pr := range p.Profiles {
+		if pr.CaptureAll || len(pr.CaptureCIDRs) > 0 {
+			probeInbounds = append(probeInbounds, aliases(pr, ipv6)...)
+		}
+	}
+	if len(probeInbounds) > 0 {
+		probe := object{"inbound": probeInbounds, "domain": []string{healthName}, "action": "predefined", "rcode": "REFUSED"}
+		patched = append([]object{probe}, patched...)
+	}
 	dns["rules"] = patched
 	var rr []object
 	for _, r := range objects(route["rules"]) {
@@ -614,7 +625,15 @@ func prepareIntegrated(input, output, planPath, cache string, period time.Durati
 	}
 	return jsonFile(planPath, p)
 }
-func (p *policy) forward(profile relayProfile, network string, src netip.Addr, msg []byte) ([]byte, error) {
+func (p *policy) forward(profile relayProfile, network string, src netip.Addr, msg []byte) (response []byte, err error) {
+	defer func() {
+		if err != nil && p.failures != nil {
+			select {
+			case p.failures <- fmt.Errorf("profile %d %s: %w", profile.Port, network, err):
+			default:
+			}
+		}
+	}()
 	if p.direct(msg, src, profile) {
 		return exchange(network, "127.0.0.1:53", netip.Addr{}, relayMark, msg)
 	}
@@ -630,6 +649,82 @@ func (p *policy) forward(profile relayProfile, network string, src netip.Addr, m
 	}
 	return exchangeMode(network, net.JoinHostPort(host, fmt.Sprint(profile.Backend)), src, relayMark, msg, true)
 }
+const healthName = "nexroute-relay-health.invalid"
+
+func healthQuestion(name string) []byte {
+	msg := make([]byte, 12)
+	binary.BigEndian.PutUint16(msg, 0x4e52)
+	msg[2] = 1
+	msg[5] = 1
+	for _, label := range strings.Split(name, ".") {
+		msg = append(msg, byte(len(label)))
+		msg = append(msg, []byte(label)...)
+	}
+	return append(msg, 0, 0, 1, 0, 1)
+}
+
+// Check the real marked, transparent return path, not just listener readiness.
+// The reserved health name is answered locally by the alias-only core rule.
+func checkForwarding(p relayPlan) error {
+	type probe struct {
+		network, target string
+		source netip.Addr
+		core bool
+	}
+	var probes []probe
+	for _, network := range []string{"tcp", "udp"} {
+		probes = append(probes, probe{network: network, target: "127.0.0.1:53"})
+		for _, pr := range p.Profiles {
+			if !pr.CaptureAll && len(pr.CaptureCIDRs) == 0 {
+				continue
+			}
+			probes = append(probes, probe{network: network, target: net.JoinHostPort("127.0.0.1", fmt.Sprint(pr.Backend)), source: netip.MustParseAddr("192.0.2.253"), core: true})
+			if p.IPv6 {
+				probes = append(probes, probe{network: network, target: net.JoinHostPort("::1", fmt.Sprint(pr.Backend)), source: netip.MustParseAddr("2001:db8::253"), core: true})
+			}
+		}
+	}
+	results := make(chan error, len(probes))
+	for _, q := range probes {
+		go func(q probe) {
+			name := "localhost"
+			if q.core {
+				name = healthName
+			}
+			response, err := exchangeModeTimeout(q.network, q.target, q.source, relayMark, healthQuestion(name), q.core, 1500*time.Millisecond)
+			if err == nil && q.core && response[3]&15 != 5 {
+				err = errors.New("unexpected health response")
+			}
+			if err != nil {
+				err = fmt.Errorf("DNS preflight %s %s: %w", q.network, q.target, err)
+			}
+			results <- err
+		}(q)
+	}
+	var first error
+	for range probes {
+		if err := <-results; err != nil && first == nil {
+			first = err
+		}
+	}
+	return first
+}
+
+func clearRelayConnections(p relayPlan) {
+	for _, pr := range p.Profiles {
+		if !pr.CaptureAll && len(pr.CaptureCIDRs) == 0 {
+			continue
+		}
+		for _, family := range []string{"ipv4", "ipv6"} {
+			for _, network := range []string{"tcp", "udp"} {
+				ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+				_ = exec.CommandContext(ctx, "conntrack", "-D", "-f", family, "-p", network, "--dport", "53", "--reply-port-src", fmt.Sprint(pr.Port)).Run()
+				cancel()
+			}
+		}
+	}
+}
+
 func nftScript(s string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
@@ -717,6 +812,7 @@ func runIntegrated(planPath, pidPath string) error {
 	if len(p.Profiles) < 2 || len(p.Profiles) > maxProfiles {
 		return errors.New("invalid profile count")
 	}
+	pol.failures = make(chan error, 1)
 	slots := make(chan struct{}, 256)
 	var closers []io.Closer
 	defer func() {
@@ -761,9 +857,14 @@ func runIntegrated(planPath, pidPath string) error {
 	if e = nftScript(redirectPlan(p)); e != nil {
 		return e
 	}
+	if e = checkForwarding(p); e != nil {
+		return e
+	}
 	if e = arm(); e != nil {
 		return e
 	}
+	defer func() { disarm(); clearRelayConnections(p) }()
+	log.Print("Native Direct DNS preflight passed; scoped capture active")
 	if e = atomicFile(pidPath, []byte(fmt.Sprint(os.Getpid())+"\n")); e != nil {
 		return e
 	}
@@ -782,6 +883,8 @@ func runIntegrated(planPath, pidPath string) error {
 		select {
 		case <-ctx.Done():
 			return nil
+		case err := <-pol.failures:
+			return fmt.Errorf("native DNS forwarding failed; restoring original capture: %w", err)
 		case <-tick.C:
 			if e = arm(); e != nil {
 				return e
