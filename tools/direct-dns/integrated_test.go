@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -167,5 +168,62 @@ func TestTransparentOriginalIP(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestRedirectPlanProtocolGate(t *testing.T) {
+	p := relayPlan{Profiles: []relayProfile{
+		{MAC: "02:00:00:00:00:12", Inbound: clientInbound, Port: 16100},
+		{Inbound: clientInbound, Port: 16101},
+		{Inbound: systemInbound, Port: 16102},
+	}}
+	script := redirectPlan(p)
+	for _, chain := range []string{"direct_dns_client", "direct_dns_system"} {
+		gate := "add rule inet NexRouteTable " + chain + " meta l4proto != @direct_dns_active return"
+		start := strings.Index(script, "add rule inet NexRouteTable " + chain + " ")
+		if start < 0 || !strings.HasPrefix(script[start:], gate+"\n") || strings.Count(script, gate) != 1 {
+			t.Fatalf("missing first-rule gate in %s:\n%s", chain, script)
+		}
+	}
+	for _, line := range strings.Split(script, "\n") {
+		if strings.Contains(line, "@direct_dns_active") && strings.Contains(line, "dport") {
+			t.Fatalf("protocol lookup and transport header in one rule: %s", line)
+		}
+	}
+	for _, fragment := range []string{
+		"direct_dns_client ether saddr 02:00:00:00:00:12 tcp dport 53 counter redirect to :16100",
+		"direct_dns_client ether saddr 02:00:00:00:00:12 udp dport 53 counter redirect to :16100",
+		"direct_dns_client tcp dport 53 counter redirect to :16101",
+		"direct_dns_client udp dport 53 counter redirect to :16101",
+		"direct_dns_system tcp dport 53 counter redirect to :16102",
+		"direct_dns_system udp dport 53 counter redirect to :16102",
+	} {
+		if !strings.Contains(script, fragment) {
+			t.Fatalf("missing redirect %q", fragment)
+		}
+	}
+	// The ordinary unit test runs without root; CI also executes these exact
+	// generated rules using real nft in a fresh network namespace.
+	if os.Getenv("NEXROUTE_TEST_NFT") != "1" {
+		t.Log("kernel nftables validation not requested")
+		return
+	}
+	base := `add table inet NexRouteTable
+add set inet NexRouteTable direct_dns_active { type inet_proto; flags timeout; timeout 15s; }
+add chain inet NexRouteTable direct_dns_client
+add chain inet NexRouteTable direct_dns_system
+add chain inet NexRouteTable direct_dns_profiles
+add chain inet NexRouteTable dns_redirect { type nat hook prerouting priority -100; policy accept; }
+add chain inet NexRouteTable system_dns_redirect { type nat hook output priority -100; policy accept; }
+add chain inet NexRouteTable direct_dns_guard { type filter hook input priority -1; policy accept; }
+add rule inet NexRouteTable dns_redirect meta l4proto { tcp, udp } th dport 53 jump direct_dns_client
+add rule inet NexRouteTable system_dns_redirect ip daddr 127.0.0.1 meta l4proto { tcp, udp } th dport 53 jump direct_dns_system
+add rule inet NexRouteTable system_dns_redirect ip6 daddr ::1 meta l4proto { tcp, udp } th dport 53 jump direct_dns_system
+add rule inet NexRouteTable direct_dns_guard jump direct_dns_profiles
+`
+	cmd := exec.Command("sudo", "unshare", "-n", "sh", "-ec", "nft -f -; nft add element inet NexRouteTable direct_dns_active '{ tcp timeout 15s, udp timeout 15s }'; nft flush set inet NexRouteTable direct_dns_active")
+	cmd.Stdin = strings.NewReader(base + script)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("kernel rejected generated rules: %v\n%s\n%s", err, out, script)
 	}
 }

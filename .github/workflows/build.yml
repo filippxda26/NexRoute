@@ -36,7 +36,7 @@ jobs:
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake curl fakeroot file gawk git libjson-c-dev patch perl pkg-config tar unzip util-linux xz-utils zstd
+          sudo apt-get install -y build-essential cmake curl fakeroot file gawk git libjson-c-dev patch perl pkg-config tar unzip util-linux xz-utils zstd nftables
 
       - name: Build ucode for backend tests
         shell: bash
@@ -90,6 +90,12 @@ jobs:
       - name: Test native Direct DNS
         working-directory: tools/direct-dns
         run: go test -race ./...
+
+      - name: Validate native DNS nftables rules in an isolated namespace
+        working-directory: tools/direct-dns
+        env:
+          NEXROUTE_TEST_NFT: "1"
+        run: go test -count=1 -run "^TestRedirectPlanProtocolGate$" -v
 
       - name: Build
         env:

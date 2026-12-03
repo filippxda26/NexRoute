@@ -614,6 +614,11 @@ func arm() error {
 func redirectPlan(p relayPlan) string {
 	var b bytes.Buffer
 	fmt.Fprintln(&b, "flush chain inet NexRouteTable direct_dns_client\nflush chain inet NexRouteTable direct_dns_system\nflush chain inet NexRouteTable direct_dns_profiles")
+	// Keep the dynamic protocol lookup in a separate rule: nft cannot infer
+	// a concrete TCP/UDP header from an inet_proto set lookup in the same rule.
+	for _, chain := range []string{"direct_dns_client", "direct_dns_system"} {
+		fmt.Fprintf(&b, "add rule inet NexRouteTable %s meta l4proto != @direct_dns_active return\n", chain)
+	}
 	var macs []string
 	for _, pr := range p.Profiles {
 		if pr.MAC != "" {
@@ -637,7 +642,7 @@ func redirectPlan(p relayPlan) string {
 			if pr.MAC != "" {
 				mac = " ether saddr " + pr.MAC
 			}
-			fmt.Fprintf(&b, "add rule inet NexRouteTable %s meta l4proto @direct_dns_active%s %s dport 53 counter redirect to :%d\n", chain, mac, proto, pr.Port)
+			fmt.Fprintf(&b, "add rule inet NexRouteTable %s%s %s dport 53 counter redirect to :%d\n", chain, mac, proto, pr.Port)
 		}
 	}
 	return b.String()

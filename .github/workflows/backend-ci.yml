@@ -42,7 +42,7 @@ jobs:
         shell: bash
         run: |
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake git libjson-c-dev pkg-config
+          sudo apt-get install -y build-essential cmake git libjson-c-dev pkg-config nftables
           git clone --depth 1 --branch v0.0.20250529 https://github.com/jow-/ucode.git /tmp/ucode
           cmake -S /tmp/ucode -B /tmp/ucode/build \
             -DUBUS_SUPPORT=OFF \
@@ -73,3 +73,9 @@ jobs:
       - name: Test native Direct DNS
         working-directory: tools/direct-dns
         run: go test -race ./...
+
+      - name: Validate native DNS nftables rules in an isolated namespace
+        working-directory: tools/direct-dns
+        env:
+          NEXROUTE_TEST_NFT: "1"
+        run: go test -count=1 -run "^TestRedirectPlanProtocolGate$" -v
