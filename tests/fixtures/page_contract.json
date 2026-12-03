@@ -41,6 +41,7 @@
   "reserved_tags": [
     "bootstrap-dns-server",
     "direct-out",
+    "direct-system-dns-out",
     "dns-in",
     "dns-server",
     "dnsmasq-server",

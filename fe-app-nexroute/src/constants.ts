@@ -21,6 +21,7 @@ export const RESERVED_RUNTIME_TAGS = new Set([
   'system-dns-in',
   'service-warp-in',
   'direct-out',
+  'direct-system-dns-out',
 ]);
 
 // Actions whose section can carry another section's traffic.
