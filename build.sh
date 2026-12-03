@@ -673,7 +673,7 @@ build_all_in_one_apk() {
   cp -a "$backend_root/." "$app_root/." "$i18n_root/." "$combined/"
   # The combined package owns these files; do not retain split package lists.
   rm -rf "$combined/lib/apk/packages"
-  make_dir "$assets" "$hooks" "$selected"
+  mkdir -p "$assets" "$hooks" "$selected"
   cp "$output_dir"/nexroute-direct-dns_"$RELEASE_VERSION"_linux-*.tar.gz "$assets/"
   cp "$output_dir/DIRECT-DNS-SHA256SUMS" "$assets/"
   install -m 0755 "$ROOT_DIR/tools/direct-dns/select-helper.sh" "$assets/select-helper.sh"
@@ -688,7 +688,7 @@ build_all_in_one_apk() {
 set -e
 [ -z "${IPKG_INSTROOT:-}" ] || exit 0
 assets=/usr/share/nexroute-direct-dns
-arch=$(apk --print-arch 2>/dev/null || cat /etc/apk/arch)
+arch=$(cat /etc/apk/arch 2>/dev/null || apk --print-arch)
 "$assets/select-helper.sh" "$arch" "$assets" /usr/lib/nexroute-direct-dns/selected/nexroute-direct-dns
 "$assets/hooks/backend-post-install.sh"
 # Execute the same LuCI defaults as the split packages, without enabling the
