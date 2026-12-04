@@ -8,6 +8,7 @@ let connections = require("config.connections");
 let singbox_constants = require("singbox.constants");
 let nft_state = require("nft.state");
 let nft_sections = require("nft.sections");
+let direct_flows = require("nft.direct_flows");
 
 const CONFIG_NAME = "nexroute";
 const TABLE = constants.NFT_TABLE_NAME;
@@ -384,7 +385,8 @@ function build() {
     for (let entry in planned.sections)
         fill_section_sets(entry.section, entry.matchers);
 
-    let result = { script: join("\n", lines) + "\n", skipped, kept };
+    let script = join("\n", lines) + "\n# direct-flow-monitor-v1\n";
+    let result = { script, monitor_script: script + direct_flows.observer_script(), skipped, kept };
     lines = null;
     skipped = null;
     return result;
@@ -494,7 +496,13 @@ function apply(built) {
     for (let message in built.skipped)
         exec.log("warn", message);
     ensure_tproxy_routing();
-    let result = exec.feed([ "nft", "-f", "-" ], join("\n", reset_lines(built.kept)) + "\n" + built.script);
+    let reset = join("\n", reset_lines(built.kept)) + "\n";
+    let result = exec.feed([ "nft", "-f", "-" ], reset + (built.monitor_script ?? built.script));
+    if (result.status != 0 && built.monitor_script != null) {
+        result = exec.feed([ "nft", "-f", "-" ], reset + built.script);
+        if (result.status == 0)
+            exec.log("warn", "Direct connection observation is unavailable; routing is unchanged");
+    }
     if (result.status != 0)
         die("nft refused the ruleset: " + refusal(result));
 }

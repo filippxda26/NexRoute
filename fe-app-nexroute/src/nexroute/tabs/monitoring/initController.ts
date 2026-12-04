@@ -4,6 +4,7 @@ import {
 } from '../../../helpers/getClashApiUrl';
 import { onMount } from '../../../helpers/onMount';
 import { resetClashApiTransport } from '../../methods/custom/clashApi';
+import { callBaseMethod } from '../../methods/shell/callBaseMethod';
 import { pollDelayForDuration } from '../../helpers/pollDelay';
 import { shouldCopyFullMonitoringValue } from './valueCopy';
 import { createPollChain } from '../../helpers/pollChain';
@@ -68,8 +69,26 @@ interface ClashConnectionsPayload {
 
 interface MonitoredConnection extends ClashConnection {
   id: string;
+  native?: boolean;
   closedAt?: number;
   lastSeenAt: number;
+}
+
+interface DirectFlow {
+  id: string;
+  source: string;
+  destination: string;
+  sourcePort: number;
+  destinationPort: number;
+  network: string;
+  upload?: number;
+  download?: number;
+}
+
+interface DirectSnapshot {
+  flows: DirectFlow[];
+  complete: boolean;
+  generation: string | null;
 }
 
 function normalizeConnectionsPayload(value: unknown): ClashConnectionsPayload {
@@ -284,11 +303,24 @@ function getConnectionDuration(
 }
 
 function formatConnectionDuration(connection: MonitoredConnection): string {
-  return formatDuration(getConnectionDuration(connection, Date.now()));
+  const duration = formatDuration(
+    getConnectionDuration(connection, Date.now()),
+  );
+  return connection.native ? '≥' + duration : duration;
 }
 
 function formatBytes(value?: number): string {
   return prettyBytes(Number.isFinite(value) ? Number(value) : 0);
+}
+
+function connectionBytes(
+  connection: MonitoredConnection,
+  direction: 'download' | 'upload',
+): string {
+  const value = connection[direction];
+  return connection.native && !Number.isFinite(value)
+    ? '—'
+    : formatBytes(value);
 }
 
 function getSource(connection: ClashConnection): ConnectionSource {
@@ -321,6 +353,9 @@ function getTargetCellParts(connection: MonitoredConnection): {
 // The core lists the chain from the outbound that dialed back to the rule's, so the rule's
 // outermost known outbound names the route.
 function getRoute(connection: MonitoredConnection): ConnectionRoute | null {
+  if (connection.native) {
+    return { tag: DIRECT_ROUTE_TAG, label: _('Direct') };
+  }
   const chains = Array.isArray(connection.chains) ? connection.chains : [];
   const ruleTag = getRouteTagFromRule(connection.rule);
   const tag =
@@ -418,8 +453,8 @@ function getSearchValues(connection: MonitoredConnection): string[] {
     getNetwork(connection),
     getRoute(connection)?.label || '',
     formatConnectionDuration(connection),
-    formatBytes(connection.download),
-    formatBytes(connection.upload),
+    connectionBytes(connection, 'download'),
+    connectionBytes(connection, 'upload'),
     getSource(connection).search,
   ].filter(Boolean);
 }
@@ -548,12 +583,13 @@ function applyConnectionsPayload(payload: ClashConnectionsPayload) {
     activeConnections.set(id, {
       ...rawConnection,
       id,
+      native: false,
       lastSeenAt: now,
     });
   });
 
   Array.from(activeConnections.entries()).forEach(([id, connection]) => {
-    if (!incomingIds.has(id)) {
+    if (!connection.native && !incomingIds.has(id)) {
       activeConnections.delete(id);
       moveConnectionToClosed(connection, now);
     }
@@ -729,7 +765,7 @@ function renderControls() {
     activeTab === 'closed',
   );
 
-  // With a filter set, the button closes what the Active count counts.
+  // The core can close only the connections it owns.
   if (closeAllButton) {
     const filtered = hasConnectionFilters();
     closeAllButton.textContent = filtered
@@ -738,7 +774,8 @@ function renderControls() {
     closeAllButton.title = filtered
       ? _('Close the connections that match the filters')
       : _('Close all connections');
-    closeAllButton.disabled = closingAll || filteredActive.length === 0;
+    closeAllButton.disabled =
+      closingAll || !filteredActive.some((row) => !row.native);
   }
 
   if (autoRefreshInput) {
@@ -771,10 +808,11 @@ function toListItem(connection: MonitoredConnection): ConnectionListItem {
     system: source.kind === 'system',
     route: route?.label || '',
     direct: route?.tag === DIRECT_ROUTE_TAG,
+    readOnly: !!connection.native,
     network: getNetwork(connection),
     time: formatConnectionDuration(connection),
-    download: formatBytes(connection.download),
-    upload: formatBytes(connection.upload),
+    download: connectionBytes(connection, 'download'),
+    upload: connectionBytes(connection, 'upload'),
     closing: closingConnectionIds.has(connection.id),
   };
 }
@@ -804,8 +842,9 @@ function renderConnections(options: { force?: boolean } = {}) {
 
   const closable = activeTab === 'active';
   const sort = getShownSort();
+  const nativeVisible = getVisibleConnections().some((row) => row.native);
 
-  if (loading) {
+  if (loading && !nativeVisible) {
     container.replaceChildren(
       renderConnectionListState(_('Loading connections...'), {
         closable,
@@ -816,7 +855,7 @@ function renderConnections(options: { force?: boolean } = {}) {
     return;
   }
 
-  if (failed) {
+  if (failed && !nativeVisible) {
     container.replaceChildren(
       renderConnectionListState(_('Connections are unavailable'), {
         closable,
@@ -827,7 +866,9 @@ function renderConnections(options: { force?: boolean } = {}) {
     return;
   }
 
-  const visibleConnections = getVisibleConnections();
+  const visibleConnections = getVisibleConnections().filter(
+    (row) => !failed || row.native,
+  );
 
   if (visibleConnections.length === 0) {
     container.replaceChildren(
@@ -948,7 +989,11 @@ function handleMonitoringValueCopy(event: ClipboardEvent) {
 }
 
 async function closeConnection(connectionId: string) {
-  if (!connectionId || closingConnectionIds.has(connectionId)) {
+  if (
+    !connectionId ||
+    activeConnections.get(connectionId)?.native ||
+    closingConnectionIds.has(connectionId)
+  ) {
     return;
   }
 
@@ -983,7 +1028,10 @@ async function closeConnection(connectionId: string) {
 }
 
 async function closeAllConnections() {
-  if (activeConnections.size === 0 || closingAll) {
+  if (
+    closingAll ||
+    !Array.from(activeConnections.values()).some((row) => !row.native)
+  ) {
     return;
   }
 
@@ -1004,10 +1052,12 @@ async function closeAllConnections() {
     }
 
     const now = Date.now();
-    activeConnections.forEach((connection) => {
-      moveConnectionToClosed(connection, now);
+    activeConnections.forEach((connection, id) => {
+      if (!connection.native) {
+        moveConnectionToClosed(connection, now);
+        activeConnections.delete(id);
+      }
     });
-    activeConnections.clear();
     pendingConnectionsPayload = null;
     trimClosedConnections();
   } catch (error) {
@@ -1021,7 +1071,9 @@ async function closeAllConnections() {
 }
 
 async function closeMatchingConnections() {
-  const ids = filterConnections(activeConnections).map(({ id }) => id);
+  const ids = filterConnections(activeConnections)
+    .filter((row) => !row.native)
+    .map(({ id }) => id);
   if (ids.length === 0) {
     return;
   }
@@ -1374,6 +1426,95 @@ function resetMonitoringState() {
   }
 }
 
+// Direct client rows belong to an independent, read-only snapshot.
+let directGeneration: string | null = null;
+let directPollAt = 0;
+let directPollPending = false;
+const DIRECT_POLL_INTERVAL_MS = 5000;
+
+function applyDirectSnapshot(snapshot?: DirectSnapshot | null) {
+  const now = Date.now();
+  const valid = Array.isArray(snapshot?.flows);
+  const generation = valid ? (snapshot?.generation ?? null) : null;
+  const complete =
+    valid &&
+    snapshot?.complete === true &&
+    generation !== null &&
+    generation === directGeneration;
+  directGeneration = generation;
+  const incoming = new Set<string>();
+
+  for (const flow of Array.isArray(snapshot?.flows) ? snapshot.flows : []) {
+    if (!flow.id || !flow.source || !flow.destination) {
+      continue;
+    }
+    const id = '@direct-flow:' + flow.id;
+    const previous = activeConnections.get(id);
+    incoming.add(id);
+    closedConnections.delete(id);
+    activeConnections.set(id, {
+      id,
+      native: true,
+      start: previous?.start || new Date(now).toISOString(),
+      lastSeenAt: now,
+      upload: flow.upload,
+      download: flow.download,
+      metadata: {
+        sourceIP: flow.source,
+        sourcePort: flow.sourcePort,
+        destinationIP: flow.destination,
+        destinationPort: flow.destinationPort,
+        network: flow.network,
+        type: 'native/client',
+      },
+    });
+  }
+
+  activeConnections.forEach((row, id) => {
+    if (row.native && !incoming.has(id)) {
+      activeConnections.delete(id);
+      if (complete) {
+        moveConnectionToClosed(row, now);
+      }
+    }
+  });
+  trimClosedConnections();
+  renderControls();
+  renderConnections();
+}
+
+async function refreshDirectConnections() {
+  if (
+    !monitoringMounted ||
+    directPollPending ||
+    isMonitoringPaused() ||
+    !isDocumentVisible() ||
+    Date.now() - directPollAt < DIRECT_POLL_INTERVAL_MS
+  ) {
+    return;
+  }
+  directPollAt = Date.now();
+  directPollPending = true;
+  const mountId = monitoringMountId;
+  try {
+    const result = await callBaseMethod<DirectSnapshot>(
+      NexRoute.AvailableMethods.DIRECT_CONNECTIONS,
+      [],
+      '/usr/bin/nexroute',
+      { timeout: 5000 },
+    );
+    if (
+      monitoringMounted &&
+      mountId === monitoringMountId &&
+      !isMonitoringPaused()
+    ) {
+      applyDirectSnapshot(result.success ? result.data : null);
+    }
+  } finally {
+    directPollPending = false;
+  }
+}
+
 // Asks the Clash API directly: an answer is what says there is something to show.
 function onPageMount() {
   onPageUnmount();
@@ -1387,6 +1528,9 @@ function onPageMount() {
   renderControls();
   renderConnections();
   startConnectionsUpdates();
+  directGeneration = null;
+  directPollAt = Date.now() - DIRECT_POLL_INTERVAL_MS;
+  void refreshDirectConnections();
 
   void loadLocalDeviceNames();
   void loadRouteDisplayNames();
@@ -1399,6 +1543,7 @@ function onPageMount() {
       return;
     }
 
+    void refreshDirectConnections();
     if (Date.now() - lastDeviceRefresh >= 30000) {
       void loadLocalDeviceNames();
     }

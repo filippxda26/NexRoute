@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   getClashApiConnections: vi.fn(),
   getConfigSections: vi.fn(),
+  directConnections: vi.fn(),
   deviceNames: {} as Record<string, string>,
   deviceMacs: {} as Record<string, string>,
   macNames: {} as Record<string, string>,
@@ -18,6 +19,9 @@ vi.mock('../../../methods', () => ({
     getClashApiConnections: mocks.getClashApiConnections,
     getConfigSections: mocks.getConfigSections,
   },
+}));
+vi.mock('../../../methods/shell/callBaseMethod', () => ({
+  callBaseMethod: mocks.directConnections,
 }));
 vi.mock('../../../methods/custom/getClashApiSecret', () => ({
   getClashApiSecret: async () => 'secret',
@@ -246,6 +250,7 @@ beforeEach(async () => {
   vi.useFakeTimers();
   mocks.getClashApiConnections.mockReset();
   mocks.getConfigSections.mockReset().mockResolvedValue([]);
+  mocks.directConnections.mockReset().mockResolvedValue({ success: false });
   mocks.deviceNames = {};
   mocks.deviceMacs = {};
   mocks.macNames = {};
@@ -653,5 +658,64 @@ describe('the Monitoring filters', () => {
     choose('monitoring-route-filter', 'other-out');
     choose('monitoring-device-filter', '192.168.1.101');
     expect([hosts(), activeCount()]).toEqual([['b.example.com'], '1']);
+  });
+});
+
+describe('Direct client connections', () => {
+  const flow = {
+    id: '123',
+    source: '192.168.1.101',
+    destination: '8.8.8.8',
+    sourcePort: 20000,
+    destinationPort: 443,
+    network: 'tcp',
+    download: 100,
+  };
+
+  function snapshot(flows: (typeof flow)[], complete = true, generation = '1') {
+    mocks.directConnections.mockResolvedValue({
+      success: true,
+      data: { flows, complete, generation },
+    });
+  }
+
+  it('shows native rows in the existing Direct filter and closes only observed history', async () => {
+    answerWith(
+      connection('proxy', { chains: [], rule: 'final => route(proxy)' }),
+    );
+    snapshot([flow]);
+    await openMonitoring();
+
+    expect(optionTexts('monitoring-route-filter')).toEqual([
+      'All routes',
+      'Direct',
+      'proxy',
+    ]);
+    choose('monitoring-route-filter', 'direct-out');
+    expect(hosts()).toEqual(['8.8.8.8']);
+    expect(activeCount()).toBe('1');
+    expect(byId('monitoring-close-all').disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(hosts()).toEqual(['8.8.8.8']);
+
+    snapshot([]);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(hosts()).toEqual(['No active connections']);
+    showTab('monitoring-tab-closed');
+    expect(hosts()).toEqual(['8.8.8.8']);
+  });
+
+  it('does not invent closed history on incomplete snapshots', async () => {
+    answer('a');
+    snapshot([flow]);
+    await openMonitoring();
+    choose('monitoring-route-filter', 'direct-out');
+    expect(hosts().sort()).toEqual(['8.8.8.8', 'a.example.com']);
+
+    snapshot([], false);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(hosts()).toEqual(['a.example.com']);
+    showTab('monitoring-tab-closed');
+    expect(hosts()).toEqual(['No closed connections']);
   });
 });

@@ -225,6 +225,13 @@ func TestRedirectPlanProtocolGate(t *testing.T) {
 		return
 	}
 	base := `add table inet NexRouteTable
+add set inet NexRouteTable nexroute_interfaces { type ifname; flags interval; }
+add set inet NexRouteTable localv4 { type ipv4_addr; flags interval; }
+add set inet NexRouteTable localv6 { type ipv6_addr; flags interval; }
+add set inet NexRouteTable nexroute_mon_forward { typeof ct id; flags dynamic,timeout; timeout 1d; size 16384; }
+add chain inet NexRouteTable native_monitor_forward { type filter hook forward priority 1; policy accept; }
+add rule inet NexRouteTable native_monitor_forward iifname @nexroute_interfaces ip daddr != @localv4 ip daddr != 198.18.0.0/16 meta l4proto { tcp, udp } ct direction original ct state { new, established, related } ct mark & 0x14000000 == 0 ct status & dnat == 0 update @nexroute_mon_forward { ct id }
+add rule inet NexRouteTable native_monitor_forward iifname @nexroute_interfaces ip6 daddr != @localv6 ip6 daddr != 2001:2::/112 meta l4proto { tcp, udp } ct direction original ct state { new, established, related } ct mark & 0x14000000 == 0 ct status & dnat == 0 update @nexroute_mon_forward { ct id }
 add set inet NexRouteTable direct_dns_active { type inet_proto; flags timeout; timeout 15s; }
 add chain inet NexRouteTable direct_dns_client
 add chain inet NexRouteTable direct_dns_system
