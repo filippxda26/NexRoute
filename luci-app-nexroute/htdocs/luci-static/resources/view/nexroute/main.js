@@ -15914,7 +15914,7 @@ function getRoute(connection) {
 }
 function getFilterRoute(connection) {
   const route = getRoute(connection);
-  if (route?.tag === DIRECT_SYSTEM_DNS_ROUTE_TAG || connection.nativeRoute === "direct" || connection.nativeRoute === "dns" || connection.nativeRoute === "native") {
+  if (route?.tag === DIRECT_SYSTEM_DNS_ROUTE_TAG || connection.nativeRoute === "direct" || connection.nativeRoute === "native") {
     return { tag: DIRECT_ROUTE_TAG, label: _("Direct") };
   }
   return route;
