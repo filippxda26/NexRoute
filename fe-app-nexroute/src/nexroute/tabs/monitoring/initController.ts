@@ -380,7 +380,6 @@ function getFilterRoute(
   if (
     route?.tag === DIRECT_SYSTEM_DNS_ROUTE_TAG ||
     connection.nativeRoute === 'direct' ||
-    connection.nativeRoute === 'dns' ||
     connection.nativeRoute === 'native'
   ) {
     return { tag: DIRECT_ROUTE_TAG, label: _('Direct') };

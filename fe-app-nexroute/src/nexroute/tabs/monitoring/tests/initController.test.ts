@@ -690,7 +690,7 @@ describe('native connections', () => {
     expect(hosts()).toContain('8.8.8.8');
   });
 
-  it('includes completed native DNS in Direct, without grouping Bypass', async () => {
+  it('keeps native DNS and Bypass separate from grouped Direct', async () => {
     answerWith(
       connection('a', { chains: ['direct-system-dns-out'] }),
       connection('proxy', { chains: [], rule: 'final => route(proxy-out)' }),
@@ -744,14 +744,19 @@ describe('native connections', () => {
     expect(options.filter((label) => label === 'Direct')).toHaveLength(1);
     expect(options).toContain('Bypass (native)');
     expect(options).not.toContain('Direct (native)');
-    expect(options).not.toContain('Native Direct DNS');
+    expect(options).toContain('Native Direct DNS');
     expect(options).not.toContain('Direct (system DNS)');
     expect(options).not.toContain('Native (kernel routing)');
 
     choose('monitoring-route-filter', 'direct-out');
     expect(hosts().sort()).toEqual(['1.1.1.1', '8.8.8.8', 'a.example.com']);
     showTab('monitoring-tab-closed');
-    expect(hosts()).toEqual(['dns.example.com']);
+    expect(hosts()).toEqual([]);
     expect(byId('monitoring-route-filter').value).toBe('direct-out');
+    choose('monitoring-route-filter', '@native:dns');
+    expect(hosts()).toEqual(['dns.example.com']);
+    expect(activeCount()).toBe('0');
+    showTab('monitoring-tab-active');
+    expect(hosts()).toEqual([]);
   });
 });
