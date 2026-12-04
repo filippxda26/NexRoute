@@ -2984,8 +2984,8 @@ msgstr "Расширенная диагностика соединений"
 msgid "With connection quality logs enabled, also compare Google, Cloudflare, Apple and Yandex and check IPv6 routes"
 msgstr "При включённом журнале качества дополнительно сравнивать Google, Cloudflare, Apple и Яндекс и проверять маршруты IPv6"
 
-msgid "Native Direct DNS (experimental)"
-msgstr "Прямой DNS для Direct (экспериментально)"
+msgid "Native Direct DNS"
+msgstr "Прямой DNS для Direct"
 
 msgid "Resolve matching Direct domains before sing-box. Requires the separately installed nexroute-direct-dns helper; unsupported rule sets stay in the core."
 msgstr "Разрешать домены, совпавшие с правилами Direct, до передачи запроса в sing-box. Требуется отдельно установленный компонент nexroute-direct-dns; неподдерживаемые наборы правил обрабатываются ядром."

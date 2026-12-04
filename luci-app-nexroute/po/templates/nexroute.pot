@@ -4113,7 +4113,7 @@ msgid "With connection quality logs enabled, also compare Google, Cloudflare, Ap
 msgstr ""
 
 #: fe-app-nexroute/src/nexroute/tabs/sections/form.ts
-msgid "Native Direct DNS (experimental)"
+msgid "Native Direct DNS"
 msgstr ""
 
 #: fe-app-nexroute/src/nexroute/tabs/sections/form.ts

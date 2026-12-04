@@ -28110,7 +28110,7 @@ function createSectionContent(section2) {
     "settings",
     form.Flag,
     "direct_dns_native",
-    _("Native Direct DNS (experimental)"),
+    _("Native Direct DNS"),
     _(
       "Resolve matching Direct domains before sing-box. Requires the separately installed nexroute-direct-dns helper; unsupported rule sets stay in the core."
     )
