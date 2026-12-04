@@ -15866,6 +15866,9 @@ function getRoute(connection) {
   const tag = [...chains].reverse().map(getKnownRouteTag).find(Boolean) || getKnownRouteTag(ruleTag) || ruleTag;
   return tag ? { tag, label: routeLabels[tag] || tag } : null;
 }
+function getRouteFilterTag(tag) {
+  return tag === DIRECT_SYSTEM_DNS_ROUTE_TAG ? DIRECT_ROUTE_TAG : tag;
+}
 function getNetwork(connection) {
   return normalizeString(connection.metadata?.network).toLowerCase() || "-";
 }
@@ -15937,7 +15940,7 @@ function matchesConnectionFilters(connection, normalizedSearch) {
   if (selectedDeviceFilter !== ALL_FILTER_VALUE && getSource(connection).key !== selectedDeviceFilter) {
     return false;
   }
-  if (selectedRouteFilter !== ALL_FILTER_VALUE && getRoute(connection)?.tag !== selectedRouteFilter) {
+  if (selectedRouteFilter !== ALL_FILTER_VALUE && getRouteFilterTag(getRoute(connection)?.tag) !== selectedRouteFilter) {
     return false;
   }
   if (selectedIpFilter !== "all" && getDestinationIpFamily(connection) !== selectedIpFilter) {
@@ -16044,20 +16047,19 @@ function compareRoutes(a, b) {
     if (tag === DIRECT_ROUTE_TAG) {
       return -2;
     }
-    if (tag === DIRECT_SYSTEM_DNS_ROUTE_TAG) {
-      return -1;
-    }
     const index = sectionTags.indexOf(tag);
     return index < 0 ? sectionTags.length : index;
   };
   return rank(a) - rank(b) || a.label.localeCompare(b.label, void 0, { numeric: true });
 }
 function getKnownRoutes() {
-  const routes = /* @__PURE__ */ new Map();
+  const routes = /* @__PURE__ */ new Map([
+    [DIRECT_ROUTE_TAG, { tag: DIRECT_ROUTE_TAG, label: _("Direct") }]
+  ]);
   [activeConnections, closedConnections].forEach(
     (connections) => connections.forEach((connection) => {
       const route = getRoute(connection);
-      if (route) {
+      if (route && getRouteFilterTag(route.tag) !== DIRECT_ROUTE_TAG) {
         routes.set(route.tag, route);
       }
     })
