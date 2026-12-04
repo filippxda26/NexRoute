@@ -3,6 +3,7 @@ let fs = require("fs");
 let common = require("core.common");
 let exec = require("core.exec");
 let constants = require("core.constants");
+let native_flows = require("nft.native_flows");
 
 function count_rules(data) {
     if (type(data?.nftables) != "array")
@@ -44,19 +45,51 @@ function dns_stats() {
     let age = common.now_seconds() - (stats.updated_at ?? 0);
     if (age < 0 || age > 15)
         return null;
-    return { direct: stats.direct, core: stats.core, errors: stats.errors };
+    return { direct: stats.direct, core: stats.core, errors: stats.errors, events: stats.events ?? [] };
+}
+
+// rpcd's file.exec response has a finite size. Bound data before serializing,
+// reserving space for JSON escaping in the surrounding ubus response.
+function bound_snapshot(value) {
+    if (value.dns != null) {
+        let events = [], budget = 40000;
+        let source = value.dns.events ?? [];
+        for (let i = length(source) - 1; i >= 0; i--) {
+            let cost = length(sprintf("%J", source[i])) + 1;
+            if (cost > budget)
+                break;
+            budget -= cost;
+            unshift(events, source[i]);
+        }
+        value.dns.events = events;
+    }
+    if (value.connections != null) {
+        let rows = [], budget = 90000;
+        for (let row in value.connections.flows) {
+            let cost = length(sprintf("%J", row)) + 1;
+            if (cost > budget)
+                break;
+            budget -= cost;
+            push(rows, row);
+        }
+        if (length(rows) != length(value.connections.flows))
+            value.connections.complete = false;
+        value.connections.flows = rows;
+    }
+    return value;
 }
 
 function snapshot() {
     let client = read_chain("priority_rules");
     let router = read_chain("priority_output_rules");
-    return {
+    return bound_snapshot({
         routing: client == null || router == null ? null : {
             packets: client.packets + router.packets,
             bytes: client.bytes + router.bytes
         },
-        dns: dns_stats()
-    };
+        dns: dns_stats(),
+        connections: native_flows.snapshot()
+    });
 }
 
-return { snapshot, count_rules };
+return { snapshot, count_rules, bound_snapshot };

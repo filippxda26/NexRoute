@@ -5,7 +5,12 @@ import {
 import { onMount } from '../../../helpers/onMount';
 import { resetClashApiTransport } from '../../methods/custom/clashApi';
 import { callBaseMethod } from '../../methods/shell/callBaseMethod';
-import { formatNativeMonitoring, NativeMonitoring } from './nativeMonitoring';
+import {
+  formatNativeMonitoring,
+  nativeFlowHost,
+  NativeMonitoring,
+  NativeRoute,
+} from './nativeMonitoring';
 import { pollDelayForDuration } from '../../helpers/pollDelay';
 import { shouldCopyFullMonitoringValue } from './valueCopy';
 import { createPollChain } from '../../helpers/pollChain';
@@ -54,6 +59,8 @@ interface ClashConnectionMetadata {
 }
 
 interface ClashConnection {
+  nativeRoute?: NativeRoute;
+  nativeDns?: boolean;
   chains?: string[];
   download?: number;
   id?: string;
@@ -286,11 +293,24 @@ function getConnectionDuration(
 }
 
 function formatConnectionDuration(connection: MonitoredConnection): string {
-  return formatDuration(getConnectionDuration(connection, Date.now()));
+  const duration = formatDuration(getConnectionDuration(connection, Date.now()));
+  return connection.nativeRoute && !connection.nativeDns
+    ? '≥' + duration
+    : duration;
 }
 
 function formatBytes(value?: number): string {
   return prettyBytes(Number.isFinite(value) ? Number(value) : 0);
+}
+
+function connectionBytes(
+  connection: MonitoredConnection,
+  direction: 'download' | 'upload',
+): string {
+  const value = connection[direction];
+  return connection.nativeRoute && !Number.isFinite(value)
+    ? '—'
+    : formatBytes(value);
 }
 
 function getSource(connection: ClashConnection): ConnectionSource {
@@ -312,7 +332,12 @@ function getTargetCellParts(connection: MonitoredConnection): {
   const destinationIp = normalizeString(metadata.destinationIP);
   const port = metadata.destinationPort;
   const primaryTarget = host || destinationIp;
-  const primary = primaryTarget ? formatEndpoint(primaryTarget, port) : '-';
+  const primary =
+    connection.nativeRoute && !connection.nativeDns && host && destinationIp
+      ? `${formatEndpoint(destinationIp, port)} (${_('DNS hint')}: ${host})`
+      : primaryTarget
+        ? formatEndpoint(primaryTarget, port)
+        : '-';
 
   return {
     primary,
@@ -323,6 +348,18 @@ function getTargetCellParts(connection: MonitoredConnection): {
 // The core lists the chain from the outbound that dialed back to the rule's, so the rule's
 // outermost known outbound names the route.
 function getRoute(connection: MonitoredConnection): ConnectionRoute | null {
+  if (connection.nativeRoute) {
+    const route = connection.nativeRoute;
+    const label =
+      route === 'direct'
+        ? _('Direct (native)')
+        : route === 'bypass'
+          ? _('Bypass (native)')
+          : route === 'dns'
+            ? _('Native Direct DNS')
+            : _('Native (kernel routing)');
+    return { tag: '@native:' + route, label };
+  }
   const chains = Array.isArray(connection.chains) ? connection.chains : [];
   const ruleTag = getRouteTagFromRule(connection.rule);
   const tag =
@@ -412,12 +449,12 @@ function getSearchValues(connection: MonitoredConnection): string[] {
 
   return [
     connection.id,
-    target.primary,
+    target.searchValue,
     getNetwork(connection),
     getRoute(connection)?.label || '',
     formatConnectionDuration(connection),
-    formatBytes(connection.download),
-    formatBytes(connection.upload),
+    connectionBytes(connection, 'download'),
+    connectionBytes(connection, 'upload'),
     getSource(connection).search,
   ].filter(Boolean);
 }
@@ -426,7 +463,10 @@ function getSearchValues(connection: MonitoredConnection): string[] {
 // A domain without a known IP remains visible in the unfiltered view.
 function getDestinationIpFamily(connection: MonitoredConnection): IpFilter {
   const metadata = connection.metadata;
-  for (const address of [metadata?.destinationIP, metadata?.host]) {
+  const addresses = connection.nativeDns
+    ? [metadata?.sourceIP]
+    : [metadata?.destinationIP, metadata?.host];
+  for (const address of addresses) {
     const ip = normalizeString(address);
     if (isIPv4(ip)) {
       return 'v4';
@@ -545,13 +585,15 @@ function applyConnectionsPayload(payload: ClashConnectionsPayload) {
     closedConnections.delete(id);
     activeConnections.set(id, {
       ...rawConnection,
+      nativeRoute: undefined,
+      nativeDns: undefined,
       id,
       lastSeenAt: now,
     });
   });
 
   Array.from(activeConnections.entries()).forEach(([id, connection]) => {
-    if (!incomingIds.has(id)) {
+    if (!connection.nativeRoute && !incomingIds.has(id)) {
       activeConnections.delete(id);
       moveConnectionToClosed(connection, now);
     }
@@ -727,16 +769,22 @@ function renderControls() {
     activeTab === 'closed',
   );
 
-  // With a filter set, the button closes what the Active count counts.
+  // The core can close only its own connections; native rows are read-only.
   if (closeAllButton) {
     const filtered = hasConnectionFilters();
-    closeAllButton.textContent = filtered
-      ? _('Close matching')
-      : _('Close all');
-    closeAllButton.title = filtered
-      ? _('Close the connections that match the filters')
-      : _('Close all connections');
-    closeAllButton.disabled = closingAll || filteredActive.length === 0;
+    const nativeVisible = filteredActive.some((row) => row.nativeRoute);
+    closeAllButton.textContent = nativeVisible
+      ? _('Close sing-box connections')
+      : filtered
+        ? _('Close matching')
+        : _('Close all');
+    closeAllButton.title = nativeVisible
+      ? _('Native connections are read-only')
+      : filtered
+        ? _('Close the connections that match the filters')
+        : _('Close all connections');
+    closeAllButton.disabled =
+      closingAll || !filteredActive.some((row) => !row.nativeRoute);
   }
 
   if (autoRefreshInput) {
@@ -768,11 +816,12 @@ function toListItem(connection: MonitoredConnection): ConnectionListItem {
     sourceDetail: source.detail,
     system: source.kind === 'system',
     route: route?.label || '',
-    direct: route?.tag === DIRECT_ROUTE_TAG,
+    direct: route?.tag === DIRECT_ROUTE_TAG || !!connection.nativeRoute,
+    readOnly: !!connection.nativeRoute,
     network: getNetwork(connection),
     time: formatConnectionDuration(connection),
-    download: formatBytes(connection.download),
-    upload: formatBytes(connection.upload),
+    download: connectionBytes(connection, 'download'),
+    upload: connectionBytes(connection, 'upload'),
     closing: closingConnectionIds.has(connection.id),
   };
 }
@@ -803,7 +852,10 @@ function renderConnections(options: { force?: boolean } = {}) {
   const closable = activeTab === 'active';
   const sort = getShownSort();
 
-  if (loading) {
+  const nativeVisible = getConnectionsForActiveTab().some(
+    (row) => row.nativeRoute,
+  );
+  if (loading && !nativeVisible) {
     container.replaceChildren(
       renderConnectionListState(_('Loading connections...'), {
         closable,
@@ -814,7 +866,7 @@ function renderConnections(options: { force?: boolean } = {}) {
     return;
   }
 
-  if (failed) {
+  if (failed && !nativeVisible) {
     container.replaceChildren(
       renderConnectionListState(_('Connections are unavailable'), {
         closable,
@@ -867,6 +919,8 @@ function updatePause(change: { user?: boolean; selection?: boolean }) {
   monitoringPausedAt = paused ? Date.now() : null;
 
   if (!paused) {
+    nativeMonitoringAt = Date.now() - 5000;
+    void refreshNativeMonitoring();
     const payload = pendingConnectionsPayload;
     pendingConnectionsPayload = null;
 
@@ -946,7 +1000,11 @@ function handleMonitoringValueCopy(event: ClipboardEvent) {
 }
 
 async function closeConnection(connectionId: string) {
-  if (!connectionId || closingConnectionIds.has(connectionId)) {
+  if (
+    !connectionId ||
+    activeConnections.get(connectionId)?.nativeRoute ||
+    closingConnectionIds.has(connectionId)
+  ) {
     return;
   }
 
@@ -981,7 +1039,10 @@ async function closeConnection(connectionId: string) {
 }
 
 async function closeAllConnections() {
-  if (activeConnections.size === 0 || closingAll) {
+  if (
+    closingAll ||
+    !Array.from(activeConnections.values()).some((row) => !row.nativeRoute)
+  ) {
     return;
   }
 
@@ -1002,10 +1063,12 @@ async function closeAllConnections() {
     }
 
     const now = Date.now();
-    activeConnections.forEach((connection) => {
-      moveConnectionToClosed(connection, now);
+    activeConnections.forEach((connection, id) => {
+      if (!connection.nativeRoute) {
+        moveConnectionToClosed(connection, now);
+        activeConnections.delete(id);
+      }
     });
-    activeConnections.clear();
     pendingConnectionsPayload = null;
     trimClosedConnections();
   } catch (error) {
@@ -1019,7 +1082,9 @@ async function closeAllConnections() {
 }
 
 async function closeMatchingConnections() {
-  const ids = filterConnections(activeConnections).map(({ id }) => id);
+  const ids = filterConnections(activeConnections)
+    .filter((row) => !row.nativeRoute)
+    .map(({ id }) => id);
   if (ids.length === 0) {
     return;
   }
@@ -1372,6 +1437,99 @@ function resetMonitoringState() {
   }
 }
 
+// Each source owns its own rows. A failed or partial native snapshot must
+// never close Clash connections or manufacture a closed native flow.
+let nativeGeneration: string | null = null;
+
+function applyNativeSnapshot(snapshot?: NativeMonitoring) {
+  const now = Date.now();
+  const data = snapshot?.connections;
+  const generation = data?.generation ?? null;
+  const observerReplaced =
+    nativeGeneration !== null && generation !== nativeGeneration;
+  nativeGeneration = generation;
+  const incoming = new Set<string>();
+  if (Array.isArray(data?.flows)) {
+    for (const flow of data.flows) {
+      if (
+        !flow.id ||
+        !flow.source ||
+        !flow.destination ||
+        !['direct', 'bypass', 'native'].includes(flow.route)
+      ) {
+        continue;
+      }
+      const id = '@native-flow:' + flow.id;
+      const previous = activeConnections.get(id);
+      incoming.add(id);
+      closedConnections.delete(id);
+      activeConnections.set(id, {
+        id,
+        nativeRoute: flow.route,
+        start: previous?.start || new Date(now).toISOString(),
+        lastSeenAt: now,
+        upload: flow.upload,
+        download: flow.download,
+        metadata: {
+          sourceIP: flow.source,
+          sourcePort: flow.sourcePort,
+          destinationIP: flow.destination,
+          destinationPort: flow.destinationPort,
+          host: nativeFlowHost(flow, snapshot?.dns?.events, now),
+          network: flow.network,
+          type: flow.system ? 'native/system-in' : 'native/client',
+        },
+      });
+    }
+  }
+  activeConnections.forEach((row, id) => {
+    if (row.nativeRoute && !incoming.has(id)) {
+      activeConnections.delete(id);
+      // An absent row is a closure only after a complete observation.
+      if (data?.complete === true && !observerReplaced) {
+        moveConnectionToClosed(row, now);
+      }
+    }
+  });
+
+  // Direct DNS exchanges are completed events, never fake active sessions.
+  for (const event of snapshot?.dns?.events || []) {
+    if (
+      !event.id ||
+      !event.domain ||
+      !Number.isFinite(event.started) ||
+      !Number.isFinite(event.ended) ||
+      event.started > event.ended ||
+      Math.abs(event.started) > 8640000000000000
+    ) {
+      continue;
+    }
+    const id = '@native-dns:' + event.id;
+    if (closedConnections.has(id)) {
+      continue;
+    }
+    closedConnections.set(id, {
+      id,
+      nativeRoute: 'dns',
+      nativeDns: true,
+      start: new Date(event.started).toISOString(),
+      closedAt: event.ended,
+      lastSeenAt: now,
+      upload: event.upload,
+      download: event.download,
+      metadata: {
+        host: event.domain,
+        sourceIP: event.source,
+        network: event.network + '/dns',
+        type: event.system ? 'native/system-in' : 'native/client',
+      },
+    });
+  }
+  trimClosedConnections();
+  renderControls();
+  renderConnections();
+}
+
 // Independent, read-only snapshot; never changes the Clash connection history.
 let nativeMonitoringPending = false;
 let nativeMonitoringAt = 0;
@@ -1401,9 +1559,9 @@ async function refreshNativeMonitoring() {
       mountId === monitoringMountId &&
       !isMonitoringPaused()
     ) {
-      target.textContent = formatNativeMonitoring(
-        result.success ? result.data : undefined,
-      );
+      const snapshot = result.success ? result.data : undefined;
+      target.textContent = formatNativeMonitoring(snapshot);
+      applyNativeSnapshot(snapshot);
     }
   } finally {
     nativeMonitoringPending = false;
@@ -1423,6 +1581,7 @@ function onPageMount() {
   renderControls();
   renderConnections();
   startConnectionsUpdates();
+  nativeGeneration = null;
   nativeMonitoringAt = Date.now() - 5000;
   void refreshNativeMonitoring();
 

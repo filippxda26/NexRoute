@@ -627,8 +627,15 @@ func prepareIntegrated(input, output, planPath, cache string, period time.Durati
 	return jsonFile(planPath, p)
 }
 func (p *policy) forward(profile relayProfile, network string, src netip.Addr, msg []byte) (response []byte, err error) {
+	started := time.Now()
 	direct := p.direct(msg, src, profile)
-	defer func() { p.monitor.record(direct, err) }()
+	client := src.Unmap().WithZone("")
+	defer func() {
+		p.monitor.record(direct, err)
+		if direct && err == nil {
+			p.monitor.exchange(profile, network, client, msg, response, started)
+		}
+	}()
 	defer func() {
 		if err != nil && p.failures != nil {
 			select {

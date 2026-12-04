@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   getClashApiConnections: vi.fn(),
   getConfigSections: vi.fn(),
+  nativeMonitoring: vi.fn(),
   deviceNames: {} as Record<string, string>,
   deviceMacs: {} as Record<string, string>,
   macNames: {} as Record<string, string>,
@@ -18,6 +19,9 @@ vi.mock('../../../methods', () => ({
     getClashApiConnections: mocks.getClashApiConnections,
     getConfigSections: mocks.getConfigSections,
   },
+}));
+vi.mock('../../../methods/shell/callBaseMethod', () => ({
+  callBaseMethod: mocks.nativeMonitoring,
 }));
 vi.mock('../../../methods/custom/getClashApiSecret', () => ({
   getClashApiSecret: async () => 'secret',
@@ -246,6 +250,7 @@ beforeEach(async () => {
   vi.useFakeTimers();
   mocks.getClashApiConnections.mockReset();
   mocks.getConfigSections.mockReset().mockResolvedValue([]);
+  mocks.nativeMonitoring.mockReset().mockResolvedValue({ success: false });
   mocks.deviceNames = {};
   mocks.deviceMacs = {};
   mocks.macNames = {};
@@ -641,5 +646,44 @@ describe('the Monitoring filters', () => {
     choose('monitoring-route-filter', 'other-out');
     choose('monitoring-device-filter', '192.168.1.101');
     expect([hosts(), activeCount()]).toEqual([['b.example.com'], '1']);
+  });
+});
+
+describe('native connections', () => {
+  const flow = {
+    id: '123',
+    source: '192.168.1.101',
+    destination: '8.8.8.8',
+    sourcePort: 20000,
+    destinationPort: 443,
+    network: 'tcp',
+    system: false,
+    route: 'direct',
+  };
+
+  it('preserves independent core and native snapshots and filters native routes', async () => {
+    answer('a');
+    mocks.nativeMonitoring.mockResolvedValue({
+      success: true,
+      data: { connections: { flows: [flow], total: 1, complete: true } },
+    });
+    await openMonitoring();
+    expect(rows()).toHaveLength(2);
+    expect(optionTexts('monitoring-route-filter')).toContain('Direct (native)');
+    choose('monitoring-route-filter', '@native:direct');
+    expect(hosts()).toEqual(['8.8.8.8']);
+    expect(byId('monitoring-close-all').disabled).toBe(true);
+    choose('monitoring-route-filter', '');
+    answer('b');
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(hosts()).toContain('8.8.8.8');
+    mocks.nativeMonitoring.mockResolvedValue({
+      success: true,
+      data: { connections: { flows: [], total: 0, complete: true } },
+    });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(hosts()).not.toContain('8.8.8.8');
+    showTab('monitoring-tab-closed');
+    expect(hosts()).toContain('8.8.8.8');
   });
 });

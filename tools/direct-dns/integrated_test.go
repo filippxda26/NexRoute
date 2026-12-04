@@ -240,6 +240,12 @@ add rule inet NexRouteTable direct_dns_guard iifname != "lo" meta l4proto { tcp,
 add rule inet NexRouteTable direct_dns_guard jump direct_dns_profiles
 add chain inet NexRouteTable test_fw4_input { type filter hook input priority 0; policy accept; }
 add rule inet NexRouteTable test_fw4_input ct status & dnat != 0 meta l4proto { tcp, udp } ct original proto-dst 53 th dport 16100-16163 counter accept
+add set inet NexRouteTable nexroute_mon_direct { typeof ct id; flags dynamic,timeout; timeout 1d; size 16384; }
+add set inet NexRouteTable nexroute_mon_forward { typeof ct id; flags dynamic,timeout; timeout 1d; size 16384; }
+add chain inet NexRouteTable native_monitor_forward { type filter hook forward priority 1; policy accept; }
+add rule inet NexRouteTable native_monitor_forward meta l4proto { tcp, udp } ct direction original ct state { new, established, related } ct mark & 0x14000000 == 0 ct status & dnat == 0 update @nexroute_mon_forward { ct id }
+add chain inet NexRouteTable native_monitor_output { type filter hook output priority 1; policy accept; }
+add rule inet NexRouteTable native_monitor_output oifname != lo meta mark & 0x38000000 == 0 meta l4proto { tcp, udp } ct direction original ct state { new, established, related } ct mark & 0x14000000 == 0 ct status & dnat == 0 ct id @nexroute_mon_direct update @nexroute_mon_forward { ct id }
 `
 	cmd := exec.Command("sudo", "unshare", "-n", "sh", "-ec", "nft -f -; nft add element inet NexRouteTable direct_dns_active '{ tcp timeout 15s, udp timeout 15s }'; nft flush set inet NexRouteTable direct_dns_active")
 	cmd.Stdin = strings.NewReader(base + script)
