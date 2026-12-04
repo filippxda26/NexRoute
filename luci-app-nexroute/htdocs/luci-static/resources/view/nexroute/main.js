@@ -15912,6 +15912,13 @@ function getRoute(connection) {
   const tag = [...chains].reverse().map(getKnownRouteTag).find(Boolean) || getKnownRouteTag(ruleTag) || ruleTag;
   return tag ? { tag, label: routeLabels[tag] || tag } : null;
 }
+function getFilterRoute(connection) {
+  const route = getRoute(connection);
+  if (route?.tag === DIRECT_SYSTEM_DNS_ROUTE_TAG || connection.nativeRoute === "direct" || connection.nativeRoute === "dns" || connection.nativeRoute === "native") {
+    return { tag: DIRECT_ROUTE_TAG, label: _("Direct") };
+  }
+  return route;
+}
 function getNetwork(connection) {
   return normalizeString(connection.metadata?.network).toLowerCase() || "-";
 }
@@ -15984,7 +15991,7 @@ function matchesConnectionFilters(connection, normalizedSearch) {
   if (selectedDeviceFilter !== ALL_FILTER_VALUE && getSource(connection).key !== selectedDeviceFilter) {
     return false;
   }
-  if (selectedRouteFilter !== ALL_FILTER_VALUE && getRoute(connection)?.tag !== selectedRouteFilter) {
+  if (selectedRouteFilter !== ALL_FILTER_VALUE && getFilterRoute(connection)?.tag !== selectedRouteFilter) {
     return false;
   }
   if (selectedIpFilter !== "all" && getDestinationIpFamily(connection) !== selectedIpFilter) {
@@ -16093,9 +16100,6 @@ function compareRoutes(a, b) {
     if (tag === DIRECT_ROUTE_TAG) {
       return -2;
     }
-    if (tag === DIRECT_SYSTEM_DNS_ROUTE_TAG) {
-      return -1;
-    }
     const index = sectionTags.indexOf(tag);
     return index < 0 ? sectionTags.length : index;
   };
@@ -16105,7 +16109,7 @@ function getKnownRoutes() {
   const routes = /* @__PURE__ */ new Map();
   [activeConnections, closedConnections].forEach(
     (connections) => connections.forEach((connection) => {
-      const route = getRoute(connection);
+      const route = getFilterRoute(connection);
       if (route) {
         routes.set(route.tag, route);
       }
