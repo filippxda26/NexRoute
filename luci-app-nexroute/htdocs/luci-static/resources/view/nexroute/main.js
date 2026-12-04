@@ -1715,6 +1715,7 @@ var NexRoute;
     AvailableMethods2["REPORT"] = "report";
     AvailableMethods2["CLASH_API"] = "clash_api";
     AvailableMethods2["CLASH_SUMMARY"] = "clash_summary";
+    AvailableMethods2["DIRECT_CONNECTIONS"] = "direct_connections";
     AvailableMethods2["ENABLE"] = "enable";
     AvailableMethods2["DISABLE"] = "disable";
     AvailableMethods2["SHOW_CONFIG"] = "show_config";
@@ -15527,7 +15528,7 @@ function renderRow(item, closable) {
       renderCell("time", [renderValue(item.time)]),
       renderCell("download", [renderValue(item.download)]),
       renderCell("upload", [renderValue(item.upload)]),
-      ...closable ? [renderCell("action", [renderAction(item)])] : []
+      ...closable ? [renderCell("action", item.readOnly ? [] : [renderAction(item)])] : []
     ]
   );
 }
@@ -15834,10 +15835,17 @@ function getConnectionDuration(connection, now) {
   return finishedAt - parseStartedAt(connection);
 }
 function formatConnectionDuration(connection) {
-  return formatDuration2(getConnectionDuration(connection, Date.now()));
+  const duration = formatDuration2(
+    getConnectionDuration(connection, Date.now())
+  );
+  return connection.native ? "\u2265" + duration : duration;
 }
 function formatBytes2(value) {
   return prettyBytes(Number.isFinite(value) ? Number(value) : 0);
+}
+function connectionBytes(connection, direction) {
+  const value = connection[direction];
+  return connection.native && !Number.isFinite(value) ? "\u2014" : formatBytes2(value);
 }
 function getSource(connection) {
   return describeSource(connection, {
@@ -15861,6 +15869,9 @@ function getTargetCellParts(connection) {
   };
 }
 function getRoute(connection) {
+  if (connection.native) {
+    return { tag: DIRECT_ROUTE_TAG, label: _("Direct") };
+  }
   const chains = Array.isArray(connection.chains) ? connection.chains : [];
   const ruleTag = getRouteTagFromRule(connection.rule);
   const tag = [...chains].reverse().map(getKnownRouteTag).find(Boolean) || getKnownRouteTag(ruleTag) || ruleTag;
@@ -15918,8 +15929,8 @@ function getSearchValues(connection) {
     getNetwork(connection),
     getRoute(connection)?.label || "",
     formatConnectionDuration(connection),
-    formatBytes2(connection.download),
-    formatBytes2(connection.upload),
+    connectionBytes(connection, "download"),
+    connectionBytes(connection, "upload"),
     getSource(connection).search
   ].filter(Boolean);
 }
@@ -16006,11 +16017,12 @@ function applyConnectionsPayload(payload) {
     activeConnections.set(id, {
       ...rawConnection,
       id,
+      native: false,
       lastSeenAt: now
     });
   });
   Array.from(activeConnections.entries()).forEach(([id, connection]) => {
-    if (!incomingIds.has(id)) {
+    if (!connection.native && !incomingIds.has(id)) {
       activeConnections.delete(id);
       moveConnectionToClosed(connection, now);
     }
@@ -16146,7 +16158,7 @@ function renderControls() {
     const filtered = hasConnectionFilters();
     closeAllButton.textContent = filtered ? _("Close matching") : _("Close all");
     closeAllButton.title = filtered ? _("Close the connections that match the filters") : _("Close all connections");
-    closeAllButton.disabled = closingAll || filteredActive.length === 0;
+    closeAllButton.disabled = closingAll || !filteredActive.some((row2) => !row2.native);
   }
   if (autoRefreshInput) {
     autoRefreshInput.checked = !monitoringPaused;
@@ -16173,10 +16185,11 @@ function toListItem(connection) {
     system: source.kind === "system",
     route: route?.label || "",
     direct: route?.tag === DIRECT_ROUTE_TAG,
+    readOnly: !!connection.native,
     network: getNetwork(connection),
     time: formatConnectionDuration(connection),
-    download: formatBytes2(connection.download),
-    upload: formatBytes2(connection.upload),
+    download: connectionBytes(connection, "download"),
+    upload: connectionBytes(connection, "upload"),
     closing: closingConnectionIds.has(connection.id)
   };
 }
@@ -16198,7 +16211,8 @@ function renderConnections(options = {}) {
   }
   const closable = activeTab === "active";
   const sort = getShownSort();
-  if (loading) {
+  const nativeVisible = getVisibleConnections().some((row2) => row2.native);
+  if (loading && !nativeVisible) {
     container.replaceChildren(
       renderConnectionListState(_("Loading connections..."), {
         closable,
@@ -16208,7 +16222,7 @@ function renderConnections(options = {}) {
     );
     return;
   }
-  if (failed) {
+  if (failed && !nativeVisible) {
     container.replaceChildren(
       renderConnectionListState(_("Connections are unavailable"), {
         closable,
@@ -16218,7 +16232,9 @@ function renderConnections(options = {}) {
     );
     return;
   }
-  const visibleConnections = getVisibleConnections();
+  const visibleConnections = getVisibleConnections().filter(
+    (row2) => !failed || row2.native
+  );
   if (visibleConnections.length === 0) {
     container.replaceChildren(
       renderConnectionListState(
@@ -16312,7 +16328,7 @@ function handleMonitoringValueCopy(event) {
   event.preventDefault();
 }
 async function closeConnection(connectionId) {
-  if (!connectionId || closingConnectionIds.has(connectionId)) {
+  if (!connectionId || activeConnections.get(connectionId)?.native || closingConnectionIds.has(connectionId)) {
     return;
   }
   closingConnectionIds.add(connectionId);
@@ -16341,7 +16357,7 @@ async function closeConnection(connectionId) {
   }
 }
 async function closeAllConnections() {
-  if (activeConnections.size === 0 || closingAll) {
+  if (closingAll || !Array.from(activeConnections.values()).some((row2) => !row2.native)) {
     return;
   }
   if (hasConnectionFilters()) {
@@ -16357,10 +16373,12 @@ async function closeAllConnections() {
       return;
     }
     const now = Date.now();
-    activeConnections.forEach((connection) => {
-      moveConnectionToClosed(connection, now);
+    activeConnections.forEach((connection, id) => {
+      if (!connection.native) {
+        moveConnectionToClosed(connection, now);
+        activeConnections.delete(id);
+      }
     });
-    activeConnections.clear();
     pendingConnectionsPayload = null;
     trimClosedConnections();
   } catch (error) {
@@ -16373,7 +16391,7 @@ async function closeAllConnections() {
   }
 }
 async function closeMatchingConnections() {
-  const ids = filterConnections(activeConnections).map(({ id }) => id);
+  const ids = filterConnections(activeConnections).filter((row2) => !row2.native).map(({ id }) => id);
   if (ids.length === 0) {
     return;
   }
@@ -16660,6 +16678,75 @@ function resetMonitoringState() {
     searchInput.value = "";
   }
 }
+var directGeneration = null;
+var directPollAt = 0;
+var directPollPending = false;
+var DIRECT_POLL_INTERVAL_MS = 5e3;
+function applyDirectSnapshot(snapshot) {
+  const now = Date.now();
+  const valid = Array.isArray(snapshot?.flows);
+  const generation = valid ? snapshot?.generation ?? null : null;
+  const complete = valid && snapshot?.complete === true && generation !== null && generation === directGeneration;
+  directGeneration = generation;
+  const incoming = /* @__PURE__ */ new Set();
+  for (const flow of Array.isArray(snapshot?.flows) ? snapshot.flows : []) {
+    if (!flow.id || !flow.source || !flow.destination) {
+      continue;
+    }
+    const id = "@direct-flow:" + flow.id;
+    const previous = activeConnections.get(id);
+    incoming.add(id);
+    closedConnections.delete(id);
+    activeConnections.set(id, {
+      id,
+      native: true,
+      start: previous?.start || new Date(now).toISOString(),
+      lastSeenAt: now,
+      upload: flow.upload,
+      download: flow.download,
+      metadata: {
+        sourceIP: flow.source,
+        sourcePort: flow.sourcePort,
+        destinationIP: flow.destination,
+        destinationPort: flow.destinationPort,
+        network: flow.network,
+        type: "native/client"
+      }
+    });
+  }
+  activeConnections.forEach((row2, id) => {
+    if (row2.native && !incoming.has(id)) {
+      activeConnections.delete(id);
+      if (complete) {
+        moveConnectionToClosed(row2, now);
+      }
+    }
+  });
+  trimClosedConnections();
+  renderControls();
+  renderConnections();
+}
+async function refreshDirectConnections() {
+  if (!monitoringMounted || directPollPending || isMonitoringPaused() || !isDocumentVisible() || Date.now() - directPollAt < DIRECT_POLL_INTERVAL_MS) {
+    return;
+  }
+  directPollAt = Date.now();
+  directPollPending = true;
+  const mountId = monitoringMountId;
+  try {
+    const result = await callBaseMethod(
+      NexRoute.AvailableMethods.DIRECT_CONNECTIONS,
+      [],
+      "/usr/bin/nexroute",
+      { timeout: 5e3 }
+    );
+    if (monitoringMounted && mountId === monitoringMountId && !isMonitoringPaused()) {
+      applyDirectSnapshot(result.success ? result.data : null);
+    }
+  } finally {
+    directPollPending = false;
+  }
+}
 function onPageMount3() {
   onPageUnmount3();
   monitoringMounted = true;
@@ -16670,6 +16757,9 @@ function onPageMount3() {
   renderControls();
   renderConnections();
   startConnectionsUpdates();
+  directGeneration = null;
+  directPollAt = Date.now() - DIRECT_POLL_INTERVAL_MS;
+  void refreshDirectConnections();
   void loadLocalDeviceNames();
   void loadRouteDisplayNames();
   document.addEventListener("selectionchange", holdForSelection);
@@ -16678,6 +16768,7 @@ function onPageMount3() {
     if (isMonitoringPaused() || !isDocumentVisible()) {
       return;
     }
+    void refreshDirectConnections();
     if (Date.now() - lastDeviceRefresh >= 3e4) {
       void loadLocalDeviceNames();
     }
