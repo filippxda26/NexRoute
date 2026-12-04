@@ -14,8 +14,9 @@ INSTALL_COMMAND, when set, goes into release.json as install_command: the releas
 only with that command, and the Components tab shows it instead of installing the release.
 NEXROUTE_ALL_IN_ONE=1 also builds an APK with the LuCI app, Russian translation
 and native DNS. Set NEXROUTE_ALL_IN_ONE_ARCH to the exact OpenWrt APK architecture
-(e.g. aarch64_cortex-a53) to include only its executable. Without it, the legacy
-universal APK contains every helper archive and requires much more router storage.
+or a space-separated list (e.g. "aarch64_cortex-a53 x86_64") to build one compact
+APK per architecture. Without it, the legacy universal APK contains every helper
+archive and requires much more router storage.
 EOF
 }
 
@@ -668,7 +669,7 @@ build_all_in_one_apk() {
   local assets="$combined/usr/share/nexroute-direct-dns"
   local hooks="$assets/hooks"
   local selected="$combined/usr/lib/nexroute-direct-dns/selected"
-  local arch="${NEXROUTE_ALL_IN_ONE_ARCH:-}"
+  local arch="${7:-}"
   local package_file="$output_dir/nexroute_${RELEASE_VERSION}.apk"
   local staged="$BUILD_DIR/manual/native-helper-assets"
 
@@ -677,8 +678,6 @@ build_all_in_one_apk() {
     package_file="$output_dir/nexroute_${RELEASE_VERSION}_${arch}.apk"
   fi
 
-  "$ROOT_DIR/tools/direct-dns/build-release.sh" "$RELEASE_VERSION" "$output_dir"
-  "$ROOT_DIR/tools/direct-dns/test-select-helper.sh"
   rm -rf "$combined"
   make_dir "$combined"
   cp -a "$backend_root/." "$app_root/." "$i18n_root/." "$combined/"
@@ -941,7 +940,20 @@ main() {
   verify_apk_metadata "$apk_bin" "$output_dir/luci-i18n-nexroute-ru_${RELEASE_VERSION}_all.apk" "luci-i18n-nexroute-ru" "$APK_INTERNAL_VERSION"
 
   if [[ "${NEXROUTE_ALL_IN_ONE:-0}" == 1 ]]; then
-    build_all_in_one_apk "$apk_bin" "$backend_root" "$app_root" "$i18n_root" "$apk_scripts" "$output_dir"
+    "$ROOT_DIR/tools/direct-dns/build-release.sh" "$RELEASE_VERSION" "$output_dir"
+    "$ROOT_DIR/tools/direct-dns/test-select-helper.sh"
+    local -a combined_arches=("")
+    local arch
+    if [[ -n "${NEXROUTE_ALL_IN_ONE_ARCH:-}" ]]; then
+      read -r -a combined_arches <<< "$NEXROUTE_ALL_IN_ONE_ARCH"
+      if (( ${#combined_arches[@]} == 0 )); then
+        echo "No APK architectures specified" >&2
+        return 1
+      fi
+    fi
+    for arch in "${combined_arches[@]}"; do
+      build_all_in_one_apk "$apk_bin" "$backend_root" "$app_root" "$i18n_root" "$apk_scripts" "$output_dir" "$arch"
+    done
   fi
   write_release_files "$output_dir"
   if [[ "${NEXROUTE_ALL_IN_ONE:-0}" == 1 ]]; then
