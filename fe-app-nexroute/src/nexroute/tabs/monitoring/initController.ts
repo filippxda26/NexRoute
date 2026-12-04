@@ -293,7 +293,9 @@ function getConnectionDuration(
 }
 
 function formatConnectionDuration(connection: MonitoredConnection): string {
-  const duration = formatDuration(getConnectionDuration(connection, Date.now()));
+  const duration = formatDuration(
+    getConnectionDuration(connection, Date.now()),
+  );
   return connection.nativeRoute && !connection.nativeDns
     ? '≥' + duration
     : duration;
