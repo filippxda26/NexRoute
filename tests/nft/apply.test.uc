@@ -473,7 +473,7 @@ t.test("a rebuilt table keeps what the rule-set worker wrote and defines everyth
         "the rules go, every chain is defined again, and a set goes unless the worker fills it");
     has(lines, "add set inet NexRouteTable nexroute_rule_fed_subnets { type ipv4_addr; flags interval; auto-merge; }", "a kept set is declared as before");
     lacks(lines, "flush set", "a kept set keeps its addresses");
-    t.eq(join("\n", slice(lines, 7)), result.monitor_script, "followed by the monitored table as built");
+    t.eq(join("\n", slice(lines, 7)), result.script, "followed by the table as built");
 
     stub.commands([ [ "nft -t list table inet NexRouteTable", { status: 1 } ], ...r.handlers ]);
     nft.apply(result);
@@ -544,35 +544,6 @@ t.test("Direct IP conditions leave IPv4 and IPv6 packets outside TProxy", () => 
     ] });
     has(lines, T + "priority_rules iifname @nexroute_interfaces ip daddr != @localv4 ip daddr != 198.18.0.0/16 ip daddr @nexroute_rule_native_direct_subnets counter accept");
     has(lines, T + "priority_rules iifname @nexroute_interfaces ip6 daddr != @localv6 ip6 daddr != 2001:2::/112 ip6 daddr @nexroute_rule_native_direct_subnets6 counter accept");
-});
-
-t.test("native observer preserves rule verdicts and separates direct from bypass", () => {
-    let result = built({ settings: {}, section: [
-        { ".name": "direct", action: "direct", destinations: "8.8.8.0/24" },
-        { ".name": "bypass", action: "bypass", destinations: "9.9.9.0/24" }
-    ] });
-    let lines = split(result.monitor_script, "\n");
-    let direct = T + "priority_rules iifname @nexroute_interfaces ip daddr != @localv4 ip daddr != 198.18.0.0/16 ip daddr @nexroute_rule_direct_subnets ";
-    before(lines, direct + "ct direction original ct state { new, established, related } update @nexroute_mon_direct { ct id }", direct + "counter accept", "read-only observation before actual accept");
-    t.contains(result.monitor_script, "update @nexroute_mon_bypass { ct id }");
-    t.contains(result.monitor_script, "type filter hook forward priority 1; policy accept;");
-    t.excludes(result.script, "nexroute_mon_forward");
-    t.excludes(result.monitor_script, "ct mark set ct mark | 0x40000000");
-});
-
-t.test("rejected optional native observer falls back to original routing", () => {
-    fixture.seed({ settings: {} });
-    let r = routing();
-    let attempts = 0;
-    stub.commands([ [ /^'nft' '-f' '-'/, () => ({ status: ++attempts == 1 ? 1 : 0 }) ], ...r.handlers ]);
-    let result = nft.build();
-    nft.apply(result);
-    let transactions = filter(stub.calls(), (c) => c.argv[0] == "nft" && c.argv[1] == "-f");
-    stub.restore();
-    t.eq(length(transactions), 2);
-    t.contains(transactions[0].stdin, "nexroute_mon_forward");
-    t.excludes(transactions[1].stdin, "nexroute_mon_forward");
-    t.ok(length(r.logs) == 1);
 });
 
 t.done();

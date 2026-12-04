@@ -140,7 +140,6 @@ const COMMANDS = {
     } },
     report: { args: 2, usage: "[masked|raw] [checks]", help: "Collect the log and configurations of a diagnostic report in JSON format", run: json((visibility, checks) => require("diagnostics.report").report(visibility || "masked", checks)) },
     clash_api: { args: 3, usage: "<method> <path> [body]", help: "Allowlisted Clash API transport fallback", run: clash((api, method, path, body) => api.request(method, path, body)) },
-    native_monitoring: { help: "Read native routing and DNS counters in JSON format", run: json(() => require("nft.monitoring").snapshot()) },
     clash_summary: { help: "Summarize the Clash API state in JSON format", run: clash((api) => api.summary()) },
     show_config: { args: 1, help: "Display current NexRoute configuration", run: text((visibility) => diagnostics().show_config(visibility || "masked")) },
     show_version: { help: "Show NexRoute version", run: () => { print(constants.NEXROUTE_VERSION, "\n"); return 0; } },

@@ -62,9 +62,6 @@ export function render() {
             ),
           ]),
         ]),
-        E('div', { id: 'monitoring-native-summary', role: 'status' }, [
-          _('Native routing statistics unavailable'),
-        ]),
         E('ul', { class: 'cbi-tabmenu fkp_monitoring-page__ip-tabs' }, [
           E('li', { id: 'monitoring-ip-all', class: 'cbi-tab' }, [
             E('a', { href: '#' }, _('All IP versions')),

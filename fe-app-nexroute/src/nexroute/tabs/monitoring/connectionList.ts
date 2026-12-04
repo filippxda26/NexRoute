@@ -27,7 +27,6 @@ export interface ConnectionListItem {
   download: string;
   upload: string;
   closing: boolean;
-  readOnly?: boolean;
 }
 
 // Divs with table roles rather than a <table>: footstrap claims any <table> with a header row and
@@ -195,15 +194,11 @@ function renderAction(item: ConnectionListItem) {
     'button',
     {
       class: 'btn cbi-button fkp_monitoring-page__row-action',
-      title: item.readOnly
-        ? _('Native connections are read-only')
-        : _('Close connection'),
-      'aria-label': item.readOnly
-        ? _('Native connections are read-only')
-        : _('Close connection'),
+      title: _('Close connection'),
+      'aria-label': _('Close connection'),
       type: 'button',
       value: item.id,
-      ...(item.closing || item.readOnly ? { disabled: true } : {}),
+      ...(item.closing ? { disabled: true } : {}),
     },
     [renderXIcon24()],
   );

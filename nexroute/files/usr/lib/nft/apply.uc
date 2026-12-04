@@ -8,7 +8,6 @@ let connections = require("config.connections");
 let singbox_constants = require("singbox.constants");
 let nft_state = require("nft.state");
 let nft_sections = require("nft.sections");
-let native_flows = require("nft.native_flows");
 
 const CONFIG_NAME = "nexroute";
 const TABLE = constants.NFT_TABLE_NAME;
@@ -51,8 +50,6 @@ let paths = {
 
 let lines = null;
 let skipped = null;
-let native_actions = null;
-let native_action = "";
 
 function nft(parts) {
     parts = map(parts, common.as_string);
@@ -71,10 +68,6 @@ function add_chain(name, definition) {
 }
 
 function add_rule(chain, args) {
-    if (native_actions != null && (native_action == "direct" || native_action == "bypass") &&
-        (chain == "priority_rules" || chain == "priority_output_rules") &&
-        args[length(args) - 1] == "accept" && args[length(args) - 2] == "counter")
-        native_actions["" + length(lines)] = native_action;
     nft([ "add", "rule", "inet", TABLE, chain, ...args ]);
 }
 
@@ -384,21 +377,14 @@ function build() {
     lines = [];
     skipped = [];
     add_base(settings, excluded.router, excluded, native_dns);
-    native_actions = {};
-    for (let entry in planned.sections) {
-        native_action = common.option(entry.section, "action", "");
+    for (let entry in planned.sections)
         add_section_rules(entry.matchers);
-    }
-    native_action = "";
     add_fakeip_output();
     add_router_dns(excluded.router, native_dns);
     for (let entry in planned.sections)
         fill_section_sets(entry.section, entry.matchers);
 
-    // Version the cached base script so an upgrade also installs the observer.
-    push(lines, "# native-flow-monitor-v1");
-    let result = { script: join("\n", lines) + "\n", monitor_script: native_flows.instrument(lines, native_actions), skipped, kept };
-    native_actions = null;
+    let result = { script: join("\n", lines) + "\n", skipped, kept };
     lines = null;
     skipped = null;
     return result;
@@ -508,16 +494,7 @@ function apply(built) {
     for (let message in built.skipped)
         exec.log("warn", message);
     ensure_tproxy_routing();
-    let reset = join("\n", reset_lines(built.kept)) + "\n";
-    let result = exec.feed([ "nft", "-f", "-" ], reset + (built.monitor_script ?? built.script));
-    if (result.status != 0 && built.monitor_script != null) {
-        // The entire rejected transaction is atomic. Never make an optional
-        // monitoring expression a prerequisite for working routing.
-        let error = refusal(result);
-        result = exec.feed([ "nft", "-f", "-" ], reset + built.script);
-        if (result.status == 0)
-            exec.log("warn", "Native flow monitoring unavailable: " + error);
-    }
+    let result = exec.feed([ "nft", "-f", "-" ], join("\n", reset_lines(built.kept)) + "\n" + built.script);
     if (result.status != 0)
         die("nft refused the ruleset: " + refusal(result));
 }

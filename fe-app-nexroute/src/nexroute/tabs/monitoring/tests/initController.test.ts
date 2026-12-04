@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   getClashApiConnections: vi.fn(),
   getConfigSections: vi.fn(),
-  nativeMonitoring: vi.fn(),
   deviceNames: {} as Record<string, string>,
   deviceMacs: {} as Record<string, string>,
   macNames: {} as Record<string, string>,
@@ -19,9 +18,6 @@ vi.mock('../../../methods', () => ({
     getClashApiConnections: mocks.getClashApiConnections,
     getConfigSections: mocks.getConfigSections,
   },
-}));
-vi.mock('../../../methods/shell/callBaseMethod', () => ({
-  callBaseMethod: mocks.nativeMonitoring,
 }));
 vi.mock('../../../methods/custom/getClashApiSecret', () => ({
   getClashApiSecret: async () => 'secret',
@@ -250,7 +246,6 @@ beforeEach(async () => {
   vi.useFakeTimers();
   mocks.getClashApiConnections.mockReset();
   mocks.getConfigSections.mockReset().mockResolvedValue([]);
-  mocks.nativeMonitoring.mockReset().mockResolvedValue({ success: false });
   mocks.deviceNames = {};
   mocks.deviceMacs = {};
   mocks.macNames = {};
@@ -612,7 +607,7 @@ describe('the Monitoring filters', () => {
     expect([hosts(), activeCount()]).toEqual([['a.example.com'], '1']);
   });
 
-  it('groups both core Direct routes but retains their row labels', async () => {
+  it('distinguishes Direct with system DNS from the ordinary direct route', async () => {
     answerWith(
       connection('a'),
       connection('b', { chains: ['direct-system-dns-out'] }),
@@ -621,14 +616,14 @@ describe('the Monitoring filters', () => {
     expect(optionTexts('monitoring-route-filter')).toEqual([
       'All routes',
       'Direct',
+      'Direct (system DNS)',
     ]);
 
+    choose('monitoring-route-filter', 'direct-system-dns-out');
+    expect([hosts(), activeCount()]).toEqual([['b.example.com'], '1']);
+
     choose('monitoring-route-filter', 'direct-out');
-    expect(hosts().sort()).toEqual(['a.example.com', 'b.example.com']);
-    expect(activeCount()).toBe('2');
-    expect(
-      rows().some((row) => row.textContent.includes('Direct (system DNS)')),
-    ).toBe(true);
+    expect([hosts(), activeCount()]).toEqual([['a.example.com'], '1']);
   });
 
   it('combines the device and the route', async () => {
@@ -646,117 +641,5 @@ describe('the Monitoring filters', () => {
     choose('monitoring-route-filter', 'other-out');
     choose('monitoring-device-filter', '192.168.1.101');
     expect([hosts(), activeCount()]).toEqual([['b.example.com'], '1']);
-  });
-});
-
-describe('native connections', () => {
-  const flow = {
-    id: '123',
-    source: '192.168.1.101',
-    destination: '8.8.8.8',
-    sourcePort: 20000,
-    destinationPort: 443,
-    network: 'tcp',
-    system: false,
-    route: 'direct',
-  };
-
-  it('preserves independent core and native snapshots and filters native routes', async () => {
-    answer('a');
-    mocks.nativeMonitoring.mockResolvedValue({
-      success: true,
-      data: { connections: { flows: [flow], total: 1, complete: true } },
-    });
-    await openMonitoring();
-    expect(rows()).toHaveLength(2);
-    expect(optionTexts('monitoring-route-filter')).toEqual([
-      'All routes',
-      'Direct',
-    ]);
-    choose('monitoring-route-filter', 'direct-out');
-    expect(hosts().sort()).toEqual(['8.8.8.8', 'a.example.com']);
-    expect(byId('monitoring-close-all').disabled).toBe(false);
-    choose('monitoring-route-filter', '');
-    answer('b');
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(hosts()).toContain('8.8.8.8');
-    mocks.nativeMonitoring.mockResolvedValue({
-      success: true,
-      data: { connections: { flows: [], total: 0, complete: true } },
-    });
-    await vi.advanceTimersByTimeAsync(5000);
-    expect(hosts()).not.toContain('8.8.8.8');
-    showTab('monitoring-tab-closed');
-    expect(hosts()).toContain('8.8.8.8');
-  });
-
-  it('keeps native DNS and Bypass separate from grouped Direct', async () => {
-    answerWith(
-      connection('a', { chains: ['direct-system-dns-out'] }),
-      connection('proxy', { chains: [], rule: 'final => route(proxy-out)' }),
-    );
-    const now = Date.now();
-    mocks.nativeMonitoring.mockResolvedValue({
-      success: true,
-      data: {
-        connections: {
-          flows: [
-            flow,
-            {
-              ...flow,
-              id: '456',
-              destination: '9.9.9.9',
-              route: 'bypass',
-            },
-            {
-              ...flow,
-              id: '789',
-              destination: '1.1.1.1',
-              route: 'native',
-            },
-          ],
-          total: 3,
-          complete: true,
-        },
-        dns: {
-          direct: 1,
-          core: 0,
-          errors: 0,
-          events: [
-            {
-              id: 'dns-1',
-              domain: 'dns.example.com',
-              source: flow.source,
-              network: 'udp',
-              system: false,
-              qtype: 1,
-              started: now - 20,
-              ended: now,
-              upload: 30,
-              download: 40,
-            },
-          ],
-        },
-      },
-    });
-    await openMonitoring();
-    const options = optionTexts('monitoring-route-filter');
-    expect(options.filter((label) => label === 'Direct')).toHaveLength(1);
-    expect(options).toContain('Bypass (native)');
-    expect(options).not.toContain('Direct (native)');
-    expect(options).toContain('Native Direct DNS');
-    expect(options).not.toContain('Direct (system DNS)');
-    expect(options).not.toContain('Native (kernel routing)');
-
-    choose('monitoring-route-filter', 'direct-out');
-    expect(hosts().sort()).toEqual(['1.1.1.1', '8.8.8.8', 'a.example.com']);
-    showTab('monitoring-tab-closed');
-    expect(hosts()).toEqual(['No closed connections']);
-    expect(byId('monitoring-route-filter').value).toBe('direct-out');
-    choose('monitoring-route-filter', '@native:dns');
-    expect(hosts()).toEqual(['dns.example.com']);
-    expect(activeCount()).toBe('0');
-    showTab('monitoring-tab-active');
-    expect(hosts()).toEqual(['No active connections']);
   });
 });

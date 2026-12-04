@@ -1715,7 +1715,6 @@ var NexRoute;
     AvailableMethods2["REPORT"] = "report";
     AvailableMethods2["CLASH_API"] = "clash_api";
     AvailableMethods2["CLASH_SUMMARY"] = "clash_summary";
-    AvailableMethods2["NATIVE_MONITORING"] = "native_monitoring";
     AvailableMethods2["ENABLE"] = "enable";
     AvailableMethods2["DISABLE"] = "disable";
     AvailableMethods2["SHOW_CONFIG"] = "show_config";
@@ -15228,9 +15227,6 @@ function render4() {
             )
           ])
         ]),
-        textE("div", { id: "monitoring-native-summary", role: "status" }, [
-          _("Native routing statistics unavailable")
-        ]),
         textE("ul", { class: "cbi-tabmenu fkp_monitoring-page__ip-tabs" }, [
           textE("li", { id: "monitoring-ip-all", class: "cbi-tab" }, [
             textE("a", { href: "#" }, _("All IP versions"))
@@ -15277,36 +15273,6 @@ function render4() {
       ])
     ]
   );
-}
-
-// src/nexroute/tabs/monitoring/nativeMonitoring.ts
-function formatNativeMonitoring(snapshot) {
-  const routing = snapshot?.routing;
-  const dns = snapshot?.dns;
-  const routeText = routing ? `${_("Native Direct / Bypass (rule hits, all devices)")}: ${routing.packets.toLocaleString()} (${prettyBytes(routing.bytes)})` : _("Native routing statistics unavailable");
-  const dnsText = dns ? [
-    _("Native Direct DNS (upstream responses, all devices)"),
-    `${_("System DNS")}: ${dns.direct.toLocaleString()}`,
-    `${_("Core DNS")}: ${dns.core.toLocaleString()}`,
-    `${_("DNS forwarding errors")}: ${dns.errors.toLocaleString()}`
-  ].join(" \xB7 ") : _("Native Direct DNS statistics unavailable");
-  const flows = snapshot?.connections;
-  const flowText = flows ? `${_("Observed native connections")}: ${flows.flows.length}/${flows.total}${flows.complete ? "" : " \xB7 " + _("Partial snapshot")}` : _("Native connections unavailable");
-  return `${routeText} | ${dnsText} | ${flowText}`;
-}
-function nativeFlowHost(flow, events, now) {
-  const candidates = /* @__PURE__ */ new Set();
-  for (const event of events || []) {
-    if (event.system !== flow.system || !event.system && canonicalDeviceIp(event.source) !== canonicalDeviceIp(flow.source)) {
-      continue;
-    }
-    if (event.answers?.some(
-      (hint) => canonicalDeviceIp(hint.address) === canonicalDeviceIp(flow.destination) && hint.expires > now
-    )) {
-      candidates.add(event.domain);
-    }
-  }
-  return candidates.size === 1 ? Array.from(candidates)[0] : void 0;
 }
 
 // src/nexroute/tabs/monitoring/valueCopy.ts
@@ -15532,11 +15498,11 @@ function renderAction(item) {
     "button",
     {
       class: "btn cbi-button fkp_monitoring-page__row-action",
-      title: item.readOnly ? _("Native connections are read-only") : _("Close connection"),
-      "aria-label": item.readOnly ? _("Native connections are read-only") : _("Close connection"),
+      title: _("Close connection"),
+      "aria-label": _("Close connection"),
       type: "button",
       value: item.id,
-      ...item.closing || item.readOnly ? { disabled: true } : {}
+      ...item.closing ? { disabled: true } : {}
     },
     [renderXIcon24()]
   );
@@ -15868,17 +15834,10 @@ function getConnectionDuration(connection, now) {
   return finishedAt - parseStartedAt(connection);
 }
 function formatConnectionDuration(connection) {
-  const duration = formatDuration2(
-    getConnectionDuration(connection, Date.now())
-  );
-  return connection.nativeRoute && !connection.nativeDns ? "\u2265" + duration : duration;
+  return formatDuration2(getConnectionDuration(connection, Date.now()));
 }
 function formatBytes2(value) {
   return prettyBytes(Number.isFinite(value) ? Number(value) : 0);
-}
-function connectionBytes(connection, direction) {
-  const value = connection[direction];
-  return connection.nativeRoute && !Number.isFinite(value) ? "\u2014" : formatBytes2(value);
 }
 function getSource(connection) {
   return describeSource(connection, {
@@ -15895,29 +15854,17 @@ function getTargetCellParts(connection) {
   const destinationIp = normalizeString(metadata.destinationIP);
   const port2 = metadata.destinationPort;
   const primaryTarget = host || destinationIp;
-  const primary = connection.nativeRoute && !connection.nativeDns && host && destinationIp ? `${formatEndpoint(destinationIp, port2)} (${_("DNS hint")}: ${host})` : primaryTarget ? formatEndpoint(primaryTarget, port2) : "-";
+  const primary = primaryTarget ? formatEndpoint(primaryTarget, port2) : "-";
   return {
     primary,
     searchValue: [primary, host, destinationIp].filter(Boolean).join(" ")
   };
 }
 function getRoute(connection) {
-  if (connection.nativeRoute) {
-    const route = connection.nativeRoute;
-    const label = route === "direct" ? _("Direct (native)") : route === "bypass" ? _("Bypass (native)") : route === "dns" ? _("Native Direct DNS") : _("Native (kernel routing)");
-    return { tag: "@native:" + route, label };
-  }
   const chains = Array.isArray(connection.chains) ? connection.chains : [];
   const ruleTag = getRouteTagFromRule(connection.rule);
   const tag = [...chains].reverse().map(getKnownRouteTag).find(Boolean) || getKnownRouteTag(ruleTag) || ruleTag;
   return tag ? { tag, label: routeLabels[tag] || tag } : null;
-}
-function getFilterRoute(connection) {
-  const route = getRoute(connection);
-  if (route?.tag === DIRECT_SYSTEM_DNS_ROUTE_TAG || connection.nativeRoute === "direct" || connection.nativeRoute === "native") {
-    return { tag: DIRECT_ROUTE_TAG, label: _("Direct") };
-  }
-  return route;
 }
 function getNetwork(connection) {
   return normalizeString(connection.metadata?.network).toLowerCase() || "-";
@@ -15964,19 +15911,18 @@ function getSearchValues(connection) {
   const target2 = getTargetCellParts(connection);
   return [
     connection.id,
-    target2.searchValue,
+    target2.primary,
     getNetwork(connection),
     getRoute(connection)?.label || "",
     formatConnectionDuration(connection),
-    connectionBytes(connection, "download"),
-    connectionBytes(connection, "upload"),
+    formatBytes2(connection.download),
+    formatBytes2(connection.upload),
     getSource(connection).search
   ].filter(Boolean);
 }
 function getDestinationIpFamily(connection) {
   const metadata = connection.metadata;
-  const addresses = connection.nativeDns ? [metadata?.sourceIP] : [metadata?.destinationIP, metadata?.host];
-  for (const address of addresses) {
+  for (const address of [metadata?.destinationIP, metadata?.host]) {
     const ip = normalizeString(address);
     if (isIPv4(ip)) {
       return "v4";
@@ -15991,7 +15937,7 @@ function matchesConnectionFilters(connection, normalizedSearch) {
   if (selectedDeviceFilter !== ALL_FILTER_VALUE && getSource(connection).key !== selectedDeviceFilter) {
     return false;
   }
-  if (selectedRouteFilter !== ALL_FILTER_VALUE && getFilterRoute(connection)?.tag !== selectedRouteFilter) {
+  if (selectedRouteFilter !== ALL_FILTER_VALUE && getRoute(connection)?.tag !== selectedRouteFilter) {
     return false;
   }
   if (selectedIpFilter !== "all" && getDestinationIpFamily(connection) !== selectedIpFilter) {
@@ -16056,14 +16002,12 @@ function applyConnectionsPayload(payload) {
     closedConnections.delete(id);
     activeConnections.set(id, {
       ...rawConnection,
-      nativeRoute: void 0,
-      nativeDns: void 0,
       id,
       lastSeenAt: now
     });
   });
   Array.from(activeConnections.entries()).forEach(([id, connection]) => {
-    if (!connection.nativeRoute && !incomingIds.has(id)) {
+    if (!incomingIds.has(id)) {
       activeConnections.delete(id);
       moveConnectionToClosed(connection, now);
     }
@@ -16100,6 +16044,9 @@ function compareRoutes(a, b) {
     if (tag === DIRECT_ROUTE_TAG) {
       return -2;
     }
+    if (tag === DIRECT_SYSTEM_DNS_ROUTE_TAG) {
+      return -1;
+    }
     const index = sectionTags.indexOf(tag);
     return index < 0 ? sectionTags.length : index;
   };
@@ -16109,7 +16056,7 @@ function getKnownRoutes() {
   const routes = /* @__PURE__ */ new Map();
   [activeConnections, closedConnections].forEach(
     (connections) => connections.forEach((connection) => {
-      const route = getFilterRoute(connection);
+      const route = getRoute(connection);
       if (route) {
         routes.set(route.tag, route);
       }
@@ -16195,10 +16142,9 @@ function renderControls() {
   );
   if (closeAllButton) {
     const filtered = hasConnectionFilters();
-    const nativeVisible = filteredActive.some((row2) => row2.nativeRoute);
-    closeAllButton.textContent = nativeVisible ? _("Close sing-box connections") : filtered ? _("Close matching") : _("Close all");
-    closeAllButton.title = nativeVisible ? _("Native connections are read-only") : filtered ? _("Close the connections that match the filters") : _("Close all connections");
-    closeAllButton.disabled = closingAll || !filteredActive.some((row2) => !row2.nativeRoute);
+    closeAllButton.textContent = filtered ? _("Close matching") : _("Close all");
+    closeAllButton.title = filtered ? _("Close the connections that match the filters") : _("Close all connections");
+    closeAllButton.disabled = closingAll || filteredActive.length === 0;
   }
   if (autoRefreshInput) {
     autoRefreshInput.checked = !monitoringPaused;
@@ -16224,12 +16170,11 @@ function toListItem(connection) {
     sourceDetail: source.detail,
     system: source.kind === "system",
     route: route?.label || "",
-    direct: route?.tag === DIRECT_ROUTE_TAG || !!connection.nativeRoute,
-    readOnly: !!connection.nativeRoute,
+    direct: route?.tag === DIRECT_ROUTE_TAG,
     network: getNetwork(connection),
     time: formatConnectionDuration(connection),
-    download: connectionBytes(connection, "download"),
-    upload: connectionBytes(connection, "upload"),
+    download: formatBytes2(connection.download),
+    upload: formatBytes2(connection.upload),
     closing: closingConnectionIds.has(connection.id)
   };
 }
@@ -16251,10 +16196,7 @@ function renderConnections(options = {}) {
   }
   const closable = activeTab === "active";
   const sort = getShownSort();
-  const nativeVisible = getConnectionsForActiveTab().some(
-    (row2) => row2.nativeRoute
-  );
-  if (loading && !nativeVisible) {
+  if (loading) {
     container.replaceChildren(
       renderConnectionListState(_("Loading connections..."), {
         closable,
@@ -16264,7 +16206,7 @@ function renderConnections(options = {}) {
     );
     return;
   }
-  if (failed && !nativeVisible) {
+  if (failed) {
     container.replaceChildren(
       renderConnectionListState(_("Connections are unavailable"), {
         closable,
@@ -16307,8 +16249,6 @@ function updatePause(change) {
   }
   monitoringPausedAt = paused ? Date.now() : null;
   if (!paused) {
-    nativeMonitoringAt = Date.now() - 5e3;
-    void refreshNativeMonitoring();
     const payload = pendingConnectionsPayload;
     pendingConnectionsPayload = null;
     if (payload) {
@@ -16370,7 +16310,7 @@ function handleMonitoringValueCopy(event) {
   event.preventDefault();
 }
 async function closeConnection(connectionId) {
-  if (!connectionId || activeConnections.get(connectionId)?.nativeRoute || closingConnectionIds.has(connectionId)) {
+  if (!connectionId || closingConnectionIds.has(connectionId)) {
     return;
   }
   closingConnectionIds.add(connectionId);
@@ -16399,7 +16339,7 @@ async function closeConnection(connectionId) {
   }
 }
 async function closeAllConnections() {
-  if (closingAll || !Array.from(activeConnections.values()).some((row2) => !row2.nativeRoute)) {
+  if (activeConnections.size === 0 || closingAll) {
     return;
   }
   if (hasConnectionFilters()) {
@@ -16415,12 +16355,10 @@ async function closeAllConnections() {
       return;
     }
     const now = Date.now();
-    activeConnections.forEach((connection, id) => {
-      if (!connection.nativeRoute) {
-        moveConnectionToClosed(connection, now);
-        activeConnections.delete(id);
-      }
+    activeConnections.forEach((connection) => {
+      moveConnectionToClosed(connection, now);
     });
+    activeConnections.clear();
     pendingConnectionsPayload = null;
     trimClosedConnections();
   } catch (error) {
@@ -16433,7 +16371,7 @@ async function closeAllConnections() {
   }
 }
 async function closeMatchingConnections() {
-  const ids = filterConnections(activeConnections).filter((row2) => !row2.nativeRoute).map(({ id }) => id);
+  const ids = filterConnections(activeConnections).map(({ id }) => id);
   if (ids.length === 0) {
     return;
   }
@@ -16720,105 +16658,6 @@ function resetMonitoringState() {
     searchInput.value = "";
   }
 }
-var nativeGeneration = null;
-function applyNativeSnapshot(snapshot) {
-  const now = Date.now();
-  const data = snapshot?.connections;
-  const generation = data?.generation ?? null;
-  const observerReplaced = nativeGeneration !== null && generation !== nativeGeneration;
-  nativeGeneration = generation;
-  const incoming = /* @__PURE__ */ new Set();
-  if (Array.isArray(data?.flows)) {
-    for (const flow of data.flows) {
-      if (!flow.id || !flow.source || !flow.destination || !["direct", "bypass", "native"].includes(flow.route)) {
-        continue;
-      }
-      const id = "@native-flow:" + flow.id;
-      const previous = activeConnections.get(id);
-      incoming.add(id);
-      closedConnections.delete(id);
-      activeConnections.set(id, {
-        id,
-        nativeRoute: flow.route,
-        start: previous?.start || new Date(now).toISOString(),
-        lastSeenAt: now,
-        upload: flow.upload,
-        download: flow.download,
-        metadata: {
-          sourceIP: flow.source,
-          sourcePort: flow.sourcePort,
-          destinationIP: flow.destination,
-          destinationPort: flow.destinationPort,
-          host: nativeFlowHost(flow, snapshot?.dns?.events, now),
-          network: flow.network,
-          type: flow.system ? "native/system-in" : "native/client"
-        }
-      });
-    }
-  }
-  activeConnections.forEach((row2, id) => {
-    if (row2.nativeRoute && !incoming.has(id)) {
-      activeConnections.delete(id);
-      if (data?.complete === true && !observerReplaced) {
-        moveConnectionToClosed(row2, now);
-      }
-    }
-  });
-  for (const event of snapshot?.dns?.events || []) {
-    if (!event.id || !event.domain || !Number.isFinite(event.started) || !Number.isFinite(event.ended) || event.started > event.ended || Math.abs(event.started) > 864e13) {
-      continue;
-    }
-    const id = "@native-dns:" + event.id;
-    if (closedConnections.has(id)) {
-      continue;
-    }
-    closedConnections.set(id, {
-      id,
-      nativeRoute: "dns",
-      nativeDns: true,
-      start: new Date(event.started).toISOString(),
-      closedAt: event.ended,
-      lastSeenAt: now,
-      upload: event.upload,
-      download: event.download,
-      metadata: {
-        host: event.domain,
-        sourceIP: event.source,
-        network: event.network + "/dns",
-        type: event.system ? "native/system-in" : "native/client"
-      }
-    });
-  }
-  trimClosedConnections();
-  renderControls();
-  renderConnections();
-}
-var nativeMonitoringPending = false;
-var nativeMonitoringAt = 0;
-async function refreshNativeMonitoring() {
-  const target2 = document.getElementById("monitoring-native-summary");
-  if (!target2 || nativeMonitoringPending || isMonitoringPaused() || Date.now() - nativeMonitoringAt < 5e3) {
-    return;
-  }
-  nativeMonitoringPending = true;
-  nativeMonitoringAt = Date.now();
-  const mountId = monitoringMountId;
-  try {
-    const result = await callBaseMethod(
-      NexRoute.AvailableMethods.NATIVE_MONITORING,
-      [],
-      "/usr/bin/nexroute",
-      { timeout: 5e3 }
-    );
-    if (monitoringMounted && mountId === monitoringMountId && !isMonitoringPaused()) {
-      const snapshot = result.success ? result.data : void 0;
-      target2.textContent = formatNativeMonitoring(snapshot);
-      applyNativeSnapshot(snapshot);
-    }
-  } finally {
-    nativeMonitoringPending = false;
-  }
-}
 function onPageMount3() {
   onPageUnmount3();
   monitoringMounted = true;
@@ -16829,9 +16668,6 @@ function onPageMount3() {
   renderControls();
   renderConnections();
   startConnectionsUpdates();
-  nativeGeneration = null;
-  nativeMonitoringAt = Date.now() - 5e3;
-  void refreshNativeMonitoring();
   void loadLocalDeviceNames();
   void loadRouteDisplayNames();
   document.addEventListener("selectionchange", holdForSelection);
@@ -16840,7 +16676,6 @@ function onPageMount3() {
     if (isMonitoringPaused() || !isDocumentVisible()) {
       return;
     }
-    void refreshNativeMonitoring();
     if (Date.now() - lastDeviceRefresh >= 3e4) {
       void loadLocalDeviceNames();
     }
