@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const mocks = vi.hoisted(() => ({
   getClashApiConnections: vi.fn(),
   getConfigSections: vi.fn(),
-  directConnections: vi.fn(),
+  directDnsHistory: vi.fn(),
   deviceNames: {} as Record<string, string>,
   deviceMacs: {} as Record<string, string>,
   macNames: {} as Record<string, string>,
@@ -21,7 +21,7 @@ vi.mock('../../../methods', () => ({
   },
 }));
 vi.mock('../../../methods/shell/callBaseMethod', () => ({
-  callBaseMethod: mocks.directConnections,
+  callBaseMethod: mocks.directDnsHistory,
 }));
 vi.mock('../../../methods/custom/getClashApiSecret', () => ({
   getClashApiSecret: async () => 'secret',
@@ -250,7 +250,7 @@ beforeEach(async () => {
   vi.useFakeTimers();
   mocks.getClashApiConnections.mockReset();
   mocks.getConfigSections.mockReset().mockResolvedValue([]);
-  mocks.directConnections.mockReset().mockResolvedValue({ success: false });
+  mocks.directDnsHistory.mockReset().mockResolvedValue({ success: false });
   mocks.deviceNames = {};
   mocks.deviceMacs = {};
   mocks.macNames = {};
@@ -609,10 +609,10 @@ describe('the Monitoring filters', () => {
     expect([hosts(), activeCount()]).toEqual([['b.example.com'], '1']);
 
     choose('monitoring-route-filter', 'direct-out');
-    expect([hosts(), activeCount()]).toEqual([['a.example.com'], '1']);
+    expect([hosts(), activeCount()]).toEqual([['No active connections'], '0']);
   });
 
-  it('groups both core Direct routes in one filter', async () => {
+  it('groups both core Direct tags without showing transport rows', async () => {
     answerWith(
       connection('a'),
       connection('b', { chains: ['direct-system-dns-out'] }),
@@ -624,8 +624,8 @@ describe('the Monitoring filters', () => {
     ]);
 
     choose('monitoring-route-filter', 'direct-out');
-    expect(hosts().sort()).toEqual(['a.example.com', 'b.example.com']);
-    expect(activeCount()).toBe('2');
+    expect(hosts()).toEqual(['No active connections']);
+    expect(activeCount()).toBe('0');
   });
 
   it('keeps Direct selectable without any observed direct connections', async () => {
@@ -661,61 +661,52 @@ describe('the Monitoring filters', () => {
   });
 });
 
-describe('Direct client connections', () => {
-  const flow = {
-    id: '123',
-    source: '192.168.1.101',
-    destination: '8.8.8.8',
-    sourcePort: 20000,
-    destinationPort: 443,
-    network: 'tcp',
-    download: 100,
-  };
-
-  function snapshot(flows: (typeof flow)[], complete = true, generation = '1') {
-    mocks.directConnections.mockResolvedValue({
-      success: true,
-      data: { flows, complete, generation },
-    });
+describe('Direct DNS history', () => {
+  function coreLog(message: string) {
+    return (
+      'Fri Dec  4 22:00:00 2026 daemon.info sing-box[456]: DEBUG [123 0ms] ' +
+      message
+    );
   }
 
-  it('shows native rows in the existing Direct filter and closes only observed history', async () => {
-    answerWith(
-      connection('proxy', { chains: [], rule: 'final => route(proxy)' }),
-    );
-    snapshot([flow]);
+  it('shows only DNS events in Direct and does not duplicate on refresh', async () => {
+    answer('a');
+    const now = Date.now();
+    mocks.directDnsHistory.mockResolvedValue({
+      success: true,
+      data: {
+        events: [
+          {
+            id: 'relay-1',
+            domain: 'ozon.ru',
+            source: '192.168.1.101',
+            network: 'udp',
+            system: false,
+            qtype: 1,
+            started: now - 20,
+            ended: now,
+            upload: 30,
+            download: 40,
+          },
+        ],
+        coreLogs: [
+          coreLog(
+            'inbound/direct[source-dns-in]: inbound packet connection from 192.168.1.101:12345',
+          ),
+          coreLog('dns: exchange example.ru. IN A'),
+          coreLog('dns: match[0] => route(dnsmasq-server)'),
+          coreLog('dns: exchanged example.ru NOERROR 60'),
+        ],
+      },
+    });
     await openMonitoring();
-
-    expect(optionTexts('monitoring-route-filter')).toEqual([
-      'All routes',
-      'Direct',
-      'proxy',
-    ]);
     choose('monitoring-route-filter', 'direct-out');
-    expect(hosts()).toEqual(['8.8.8.8']);
-    expect(activeCount()).toBe('1');
-    expect(byId('monitoring-close-all').disabled).toBe(true);
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(hosts()).toEqual(['8.8.8.8']);
-
-    snapshot([]);
-    await vi.advanceTimersByTimeAsync(5000);
     expect(hosts()).toEqual(['No active connections']);
     showTab('monitoring-tab-closed');
-    expect(hosts()).toEqual(['8.8.8.8']);
-  });
-
-  it('does not invent closed history on incomplete snapshots', async () => {
-    answer('a');
-    snapshot([flow]);
-    await openMonitoring();
-    choose('monitoring-route-filter', 'direct-out');
-    expect(hosts().sort()).toEqual(['8.8.8.8', 'a.example.com']);
-
-    snapshot([], false);
+    expect(hosts().sort()).toEqual(['example.ru', 'ozon.ru']);
     await vi.advanceTimersByTimeAsync(5000);
-    expect(hosts()).toEqual(['a.example.com']);
-    showTab('monitoring-tab-closed');
-    expect(hosts()).toEqual(['No closed connections']);
+    expect(hosts().sort()).toEqual(['example.ru', 'ozon.ru']);
+    choose('monitoring-device-filter', '192.168.1.101');
+    expect(hosts().sort()).toEqual(['example.ru', 'ozon.ru']);
   });
 });

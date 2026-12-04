@@ -52,6 +52,7 @@ type policy struct {
 	plan  relayPlan
 	rules []compiledRule
 	failures chan error
+	history dnsHistory
 }
 type compiledRule struct {
 	raw     object
@@ -635,7 +636,12 @@ func (p *policy) forward(profile relayProfile, network string, src netip.Addr, m
 		}
 	}()
 	if p.direct(msg, src, profile) {
-		return exchange(network, "127.0.0.1:53", netip.Addr{}, relayMark, msg)
+		started := time.Now()
+		response, err = exchange(network, "127.0.0.1:53", netip.Addr{}, relayMark, msg)
+		if err == nil {
+			p.history.record(profile, network, src, msg, response, started)
+		}
+		return response, err
 	}
 	src = src.Unmap()
 	host := "127.0.0.1"
@@ -885,6 +891,9 @@ func runIntegrated(planPath, pidPath string) error {
 		return e
 	}
 	defer os.Remove(pidPath)
+	historyPath := filepath.Join(filepath.Dir(pidPath), "dns-history.json")
+	pol.history.publish(historyPath)
+	defer os.Remove(historyPath)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	tick := time.NewTicker(5 * time.Second)
@@ -905,6 +914,7 @@ func runIntegrated(planPath, pidPath string) error {
 			if e = arm(); e != nil {
 				return e
 			}
+			pol.history.publish(historyPath)
 		case <-refresh:
 			cmd := exec.Command("/etc/init.d/nexroute", "reload", "on_config_change")
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}

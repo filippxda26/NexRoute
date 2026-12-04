@@ -5,6 +5,7 @@ import {
 import { onMount } from '../../../helpers/onMount';
 import { resetClashApiTransport } from '../../methods/custom/clashApi';
 import { callBaseMethod } from '../../methods/shell/callBaseMethod';
+import { directDnsEvents, DirectDnsSnapshot } from './directDnsHistory';
 import { pollDelayForDuration } from '../../helpers/pollDelay';
 import { shouldCopyFullMonitoringValue } from './valueCopy';
 import { createPollChain } from '../../helpers/pollChain';
@@ -69,26 +70,9 @@ interface ClashConnectionsPayload {
 
 interface MonitoredConnection extends ClashConnection {
   id: string;
-  native?: boolean;
+  dnsEvent?: boolean;
   closedAt?: number;
   lastSeenAt: number;
-}
-
-interface DirectFlow {
-  id: string;
-  source: string;
-  destination: string;
-  sourcePort: number;
-  destinationPort: number;
-  network: string;
-  upload?: number;
-  download?: number;
-}
-
-interface DirectSnapshot {
-  flows: DirectFlow[];
-  complete: boolean;
-  generation: string | null;
 }
 
 function normalizeConnectionsPayload(value: unknown): ClashConnectionsPayload {
@@ -303,24 +287,11 @@ function getConnectionDuration(
 }
 
 function formatConnectionDuration(connection: MonitoredConnection): string {
-  const duration = formatDuration(
-    getConnectionDuration(connection, Date.now()),
-  );
-  return connection.native ? '≥' + duration : duration;
+  return formatDuration(getConnectionDuration(connection, Date.now()));
 }
 
 function formatBytes(value?: number): string {
   return prettyBytes(Number.isFinite(value) ? Number(value) : 0);
-}
-
-function connectionBytes(
-  connection: MonitoredConnection,
-  direction: 'download' | 'upload',
-): string {
-  const value = connection[direction];
-  return connection.native && !Number.isFinite(value)
-    ? '—'
-    : formatBytes(value);
 }
 
 function getSource(connection: ClashConnection): ConnectionSource {
@@ -353,7 +324,7 @@ function getTargetCellParts(connection: MonitoredConnection): {
 // The core lists the chain from the outbound that dialed back to the rule's, so the rule's
 // outermost known outbound names the route.
 function getRoute(connection: MonitoredConnection): ConnectionRoute | null {
-  if (connection.native) {
+  if (connection.dnsEvent) {
     return { tag: DIRECT_ROUTE_TAG, label: _('Direct') };
   }
   const chains = Array.isArray(connection.chains) ? connection.chains : [];
@@ -453,8 +424,8 @@ function getSearchValues(connection: MonitoredConnection): string[] {
     getNetwork(connection),
     getRoute(connection)?.label || '',
     formatConnectionDuration(connection),
-    connectionBytes(connection, 'download'),
-    connectionBytes(connection, 'upload'),
+    formatBytes(connection.download),
+    formatBytes(connection.upload),
     getSource(connection).search,
   ].filter(Boolean);
 }
@@ -463,7 +434,10 @@ function getSearchValues(connection: MonitoredConnection): string[] {
 // A domain without a known IP remains visible in the unfiltered view.
 function getDestinationIpFamily(connection: MonitoredConnection): IpFilter {
   const metadata = connection.metadata;
-  for (const address of [metadata?.destinationIP, metadata?.host]) {
+  const addresses = connection.dnsEvent
+    ? [metadata?.sourceIP]
+    : [metadata?.destinationIP, metadata?.host];
+  for (const address of addresses) {
     const ip = normalizeString(address);
     if (isIPv4(ip)) {
       return 'v4';
@@ -483,6 +457,10 @@ function matchesConnectionFilters(
     selectedDeviceFilter !== ALL_FILTER_VALUE &&
     getSource(connection).key !== selectedDeviceFilter
   ) {
+    return false;
+  }
+
+  if (selectedRouteFilter === DIRECT_ROUTE_TAG && !connection.dnsEvent) {
     return false;
   }
 
@@ -583,13 +561,12 @@ function applyConnectionsPayload(payload: ClashConnectionsPayload) {
     activeConnections.set(id, {
       ...rawConnection,
       id,
-      native: false,
       lastSeenAt: now,
     });
   });
 
   Array.from(activeConnections.entries()).forEach(([id, connection]) => {
-    if (!connection.native && !incomingIds.has(id)) {
+    if (!incomingIds.has(id)) {
       activeConnections.delete(id);
       moveConnectionToClosed(connection, now);
     }
@@ -765,7 +742,7 @@ function renderControls() {
     activeTab === 'closed',
   );
 
-  // The core can close only the connections it owns.
+  // With a filter set, the button closes what the Active count counts.
   if (closeAllButton) {
     const filtered = hasConnectionFilters();
     closeAllButton.textContent = filtered
@@ -774,8 +751,7 @@ function renderControls() {
     closeAllButton.title = filtered
       ? _('Close the connections that match the filters')
       : _('Close all connections');
-    closeAllButton.disabled =
-      closingAll || !filteredActive.some((row) => !row.native);
+    closeAllButton.disabled = closingAll || filteredActive.length === 0;
   }
 
   if (autoRefreshInput) {
@@ -808,11 +784,16 @@ function toListItem(connection: MonitoredConnection): ConnectionListItem {
     system: source.kind === 'system',
     route: route?.label || '',
     direct: route?.tag === DIRECT_ROUTE_TAG,
-    readOnly: !!connection.native,
     network: getNetwork(connection),
     time: formatConnectionDuration(connection),
-    download: connectionBytes(connection, 'download'),
-    upload: connectionBytes(connection, 'upload'),
+    download:
+      connection.dnsEvent && connection.download === undefined
+        ? '—'
+        : formatBytes(connection.download),
+    upload:
+      connection.dnsEvent && connection.upload === undefined
+        ? '—'
+        : formatBytes(connection.upload),
     closing: closingConnectionIds.has(connection.id),
   };
 }
@@ -842,9 +823,9 @@ function renderConnections(options: { force?: boolean } = {}) {
 
   const closable = activeTab === 'active';
   const sort = getShownSort();
-  const nativeVisible = getVisibleConnections().some((row) => row.native);
+  const dnsVisible = getVisibleConnections().some((row) => row.dnsEvent);
 
-  if (loading && !nativeVisible) {
+  if (loading && !dnsVisible) {
     container.replaceChildren(
       renderConnectionListState(_('Loading connections...'), {
         closable,
@@ -855,7 +836,7 @@ function renderConnections(options: { force?: boolean } = {}) {
     return;
   }
 
-  if (failed && !nativeVisible) {
+  if (failed && !dnsVisible) {
     container.replaceChildren(
       renderConnectionListState(_('Connections are unavailable'), {
         closable,
@@ -867,7 +848,7 @@ function renderConnections(options: { force?: boolean } = {}) {
   }
 
   const visibleConnections = getVisibleConnections().filter(
-    (row) => !failed || row.native,
+    (row) => !failed || row.dnsEvent,
   );
 
   if (visibleConnections.length === 0) {
@@ -989,11 +970,7 @@ function handleMonitoringValueCopy(event: ClipboardEvent) {
 }
 
 async function closeConnection(connectionId: string) {
-  if (
-    !connectionId ||
-    activeConnections.get(connectionId)?.native ||
-    closingConnectionIds.has(connectionId)
-  ) {
+  if (!connectionId || closingConnectionIds.has(connectionId)) {
     return;
   }
 
@@ -1028,10 +1005,7 @@ async function closeConnection(connectionId: string) {
 }
 
 async function closeAllConnections() {
-  if (
-    closingAll ||
-    !Array.from(activeConnections.values()).some((row) => !row.native)
-  ) {
+  if (activeConnections.size === 0 || closingAll) {
     return;
   }
 
@@ -1052,12 +1026,10 @@ async function closeAllConnections() {
     }
 
     const now = Date.now();
-    activeConnections.forEach((connection, id) => {
-      if (!connection.native) {
-        moveConnectionToClosed(connection, now);
-        activeConnections.delete(id);
-      }
+    activeConnections.forEach((connection) => {
+      moveConnectionToClosed(connection, now);
     });
+    activeConnections.clear();
     pendingConnectionsPayload = null;
     trimClosedConnections();
   } catch (error) {
@@ -1071,9 +1043,7 @@ async function closeAllConnections() {
 }
 
 async function closeMatchingConnections() {
-  const ids = filterConnections(activeConnections)
-    .filter((row) => !row.native)
-    .map(({ id }) => id);
+  const ids = filterConnections(activeConnections).map(({ id }) => id);
   if (ids.length === 0) {
     return;
   }
@@ -1426,92 +1396,65 @@ function resetMonitoringState() {
   }
 }
 
-// Direct client rows belong to an independent, read-only snapshot.
-let directGeneration: string | null = null;
-let directPollAt = 0;
-let directPollPending = false;
-const DIRECT_POLL_INTERVAL_MS = 5000;
+// DNS exchanges are completed events, not live transport connections.
+let lastDnsRefresh = 0;
+let dnsRefreshPending = false;
+const DNS_REFRESH_MS = 5000;
 
-function applyDirectSnapshot(snapshot?: DirectSnapshot | null) {
-  const now = Date.now();
-  const valid = Array.isArray(snapshot?.flows);
-  const generation = valid ? (snapshot?.generation ?? null) : null;
-  const complete =
-    valid &&
-    snapshot?.complete === true &&
-    generation !== null &&
-    generation === directGeneration;
-  directGeneration = generation;
-  const incoming = new Set<string>();
-
-  for (const flow of Array.isArray(snapshot?.flows) ? snapshot.flows : []) {
-    if (!flow.id || !flow.source || !flow.destination) {
-      continue;
-    }
-    const id = '@direct-flow:' + flow.id;
-    const previous = activeConnections.get(id);
-    incoming.add(id);
-    closedConnections.delete(id);
-    activeConnections.set(id, {
-      id,
-      native: true,
-      start: previous?.start || new Date(now).toISOString(),
-      lastSeenAt: now,
-      upload: flow.upload,
-      download: flow.download,
-      metadata: {
-        sourceIP: flow.source,
-        sourcePort: flow.sourcePort,
-        destinationIP: flow.destination,
-        destinationPort: flow.destinationPort,
-        network: flow.network,
-        type: 'native/client',
-      },
-    });
-  }
-
-  activeConnections.forEach((row, id) => {
-    if (row.native && !incoming.has(id)) {
-      activeConnections.delete(id);
-      if (complete) {
-        moveConnectionToClosed(row, now);
-      }
-    }
-  });
-  trimClosedConnections();
-  renderControls();
-  renderConnections();
-}
-
-async function refreshDirectConnections() {
+async function refreshDirectDnsHistory() {
   if (
     !monitoringMounted ||
-    directPollPending ||
+    dnsRefreshPending ||
     isMonitoringPaused() ||
     !isDocumentVisible() ||
-    Date.now() - directPollAt < DIRECT_POLL_INTERVAL_MS
+    Date.now() - lastDnsRefresh < DNS_REFRESH_MS
   ) {
     return;
   }
-  directPollAt = Date.now();
-  directPollPending = true;
+  lastDnsRefresh = Date.now();
+  dnsRefreshPending = true;
   const mountId = monitoringMountId;
   try {
-    const result = await callBaseMethod<DirectSnapshot>(
-      NexRoute.AvailableMethods.DIRECT_CONNECTIONS,
+    const result = await callBaseMethod<DirectDnsSnapshot>(
+      NexRoute.AvailableMethods.DIRECT_DNS_HISTORY,
       [],
       '/usr/bin/nexroute',
       { timeout: 5000 },
     );
     if (
-      monitoringMounted &&
-      mountId === monitoringMountId &&
-      !isMonitoringPaused()
+      !result.success ||
+      !monitoringMounted ||
+      mountId !== monitoringMountId ||
+      isMonitoringPaused()
     ) {
-      applyDirectSnapshot(result.success ? result.data : null);
+      return;
     }
+    for (const event of directDnsEvents(result.data)) {
+      const id = '@direct-dns:' + event.id;
+      if (closedConnections.has(id)) {
+        continue;
+      }
+      closedConnections.set(id, {
+        id,
+        dnsEvent: true,
+        start: new Date(event.started).toISOString(),
+        closedAt: event.ended,
+        lastSeenAt: Date.now(),
+        upload: event.upload,
+        download: event.download,
+        metadata: {
+          host: event.domain,
+          sourceIP: event.source,
+          network: event.network,
+          type: event.system ? 'dns/system-in' : 'dns/client',
+        },
+      });
+    }
+    trimClosedConnections();
+    renderControls();
+    renderConnections();
   } finally {
-    directPollPending = false;
+    dnsRefreshPending = false;
   }
 }
 
@@ -1528,9 +1471,8 @@ function onPageMount() {
   renderControls();
   renderConnections();
   startConnectionsUpdates();
-  directGeneration = null;
-  directPollAt = Date.now() - DIRECT_POLL_INTERVAL_MS;
-  void refreshDirectConnections();
+  lastDnsRefresh = Date.now() - DNS_REFRESH_MS;
+  void refreshDirectDnsHistory();
 
   void loadLocalDeviceNames();
   void loadRouteDisplayNames();
@@ -1543,7 +1485,7 @@ function onPageMount() {
       return;
     }
 
-    void refreshDirectConnections();
+    void refreshDirectDnsHistory();
     if (Date.now() - lastDeviceRefresh >= 30000) {
       void loadLocalDeviceNames();
     }

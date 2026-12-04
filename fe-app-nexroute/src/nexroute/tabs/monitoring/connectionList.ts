@@ -27,7 +27,6 @@ export interface ConnectionListItem {
   download: string;
   upload: string;
   closing: boolean;
-  readOnly?: boolean;
 }
 
 // Divs with table roles rather than a <table>: footstrap claims any <table> with a header row and
@@ -227,9 +226,7 @@ function renderRow(item: ConnectionListItem, closable: boolean) {
       renderCell('time', [renderValue(item.time)]),
       renderCell('download', [renderValue(item.download)]),
       renderCell('upload', [renderValue(item.upload)]),
-      ...(closable
-        ? [renderCell('action', item.readOnly ? [] : [renderAction(item)])]
-        : []),
+      ...(closable ? [renderCell('action', [renderAction(item)])] : []),
     ],
   );
 }

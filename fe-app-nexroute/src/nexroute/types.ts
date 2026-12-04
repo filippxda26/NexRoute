@@ -112,7 +112,7 @@ export namespace NexRoute {
     REPORT = 'report',
     CLASH_API = 'clash_api',
     CLASH_SUMMARY = 'clash_summary',
-    DIRECT_CONNECTIONS = 'direct_connections',
+    DIRECT_DNS_HISTORY = 'direct_dns_history',
     ENABLE = 'enable',
     DISABLE = 'disable',
     SHOW_CONFIG = 'show_config',
