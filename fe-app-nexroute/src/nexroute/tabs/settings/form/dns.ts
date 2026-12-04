@@ -118,17 +118,6 @@ export function addDnsOptions(section: CBISection) {
   o.default = '0';
   o.rmempty = false;
 
-  o = section.option(
-    form.Flag,
-    'direct_dns_native',
-    _('Native Direct DNS (experimental)'),
-    _(
-      'Resolve matching Direct domains before sing-box. Requires the separately installed nexroute-direct-dns helper; unsupported rule sets stay in the core.',
-    ),
-  );
-  o.default = '0';
-  o.rmempty = false;
-
   createStaticHostsOption(section);
 
   o = section.option(

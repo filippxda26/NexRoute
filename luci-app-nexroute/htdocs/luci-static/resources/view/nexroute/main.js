@@ -15696,6 +15696,7 @@ var CONNECTIONS_SOCKET_GRACE_MS = 2e3;
 var CLOSED_CONNECTION_LIMIT = 300;
 var ALL_FILTER_VALUE = "";
 var DIRECT_ROUTE_TAG = "direct-out";
+var DIRECT_SYSTEM_DNS_ROUTE_TAG = "direct-system-dns-out";
 var monitoringMounted = false;
 var monitoringMountId = 0;
 var monitoringLifecycleRegistered = false;
@@ -15740,7 +15741,8 @@ function getDisplayName2(section2) {
 }
 function buildRouteDisplayNames(sections) {
   const labels = {
-    [DIRECT_ROUTE_TAG]: _("Direct")
+    [DIRECT_ROUTE_TAG]: _("Direct"),
+    [DIRECT_SYSTEM_DNS_ROUTE_TAG]: _("Direct (system DNS)")
   };
   const serverTags = /* @__PURE__ */ new Set();
   const openVPNServerTags = {};
@@ -16040,6 +16042,9 @@ function getKnownSources() {
 function compareRoutes(a, b) {
   const rank = ({ tag }) => {
     if (tag === DIRECT_ROUTE_TAG) {
+      return -2;
+    }
+    if (tag === DIRECT_SYSTEM_DNS_ROUTE_TAG) {
       return -1;
     }
     const index = sectionTags.indexOf(tag);
@@ -28103,17 +28108,23 @@ function createSectionContent(section2) {
   };
   o = section2.taboption(
     "settings",
-    form.ListValue,
+    form.Flag,
     "direct_dns_native",
     _("Native Direct DNS (experimental)"),
     _(
       "Resolve matching Direct domains before sing-box. Requires the separately installed nexroute-direct-dns helper; unsupported rule sets stay in the core."
     )
   );
-  o.value("inherit", _("Use global DNS setting"));
-  o.value("1", _("Enable"));
-  o.value("0", _("Off"));
-  o.default = "inherit";
+  o.default = "0";
+  o.load = function(section_id) {
+    const configured = uci.get(
+      NEXROUTE_UCI_PACKAGE,
+      section_id,
+      "direct_dns_native"
+    );
+    const value = !configured || configured === "inherit" ? uci.get(NEXROUTE_UCI_PACKAGE, "settings", "direct_dns_native") : configured;
+    return ["1", "true", "yes", "on"].includes(`${value ?? ""}`) ? "1" : "0";
+  };
   o.rmempty = false;
   o.retain = true;
   o.depends("action", "direct");
@@ -30301,16 +30312,6 @@ function addDnsOptions(section2) {
     _("Extended FakeIP for fully routed devices"),
     _(
       "Use FakeIP for unmatched A and AAAA queries from fully proxied devices after checking real DNS answers against IP rules."
-    )
-  );
-  o.default = "0";
-  o.rmempty = false;
-  o = section2.option(
-    form.Flag,
-    "direct_dns_native",
-    _("Native Direct DNS (experimental)"),
-    _(
-      "Resolve matching Direct domains before sing-box. Requires the separately installed nexroute-direct-dns helper; unsupported rule sets stay in the core."
     )
   );
   o.default = "0";

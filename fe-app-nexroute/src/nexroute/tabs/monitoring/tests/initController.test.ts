@@ -607,6 +607,25 @@ describe('the Monitoring filters', () => {
     expect([hosts(), activeCount()]).toEqual([['a.example.com'], '1']);
   });
 
+  it('distinguishes Direct with system DNS from the ordinary direct route', async () => {
+    answerWith(
+      connection('a'),
+      connection('b', { chains: ['direct-system-dns-out'] }),
+    );
+    await openMonitoring();
+    expect(optionTexts('monitoring-route-filter')).toEqual([
+      'All routes',
+      'Direct',
+      'Direct (system DNS)',
+    ]);
+
+    choose('monitoring-route-filter', 'direct-system-dns-out');
+    expect([hosts(), activeCount()]).toEqual([['b.example.com'], '1']);
+
+    choose('monitoring-route-filter', 'direct-out');
+    expect([hosts(), activeCount()]).toEqual([['a.example.com'], '1']);
+  });
+
   it('combines the device and the route', async () => {
     answerWith(
       connection('a'),

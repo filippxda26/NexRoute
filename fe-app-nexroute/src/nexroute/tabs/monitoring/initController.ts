@@ -91,6 +91,7 @@ const CONNECTIONS_SOCKET_GRACE_MS = 2000;
 const CLOSED_CONNECTION_LIMIT = 300;
 const ALL_FILTER_VALUE = '';
 const DIRECT_ROUTE_TAG = 'direct-out';
+const DIRECT_SYSTEM_DNS_ROUTE_TAG = 'direct-system-dns-out';
 
 interface ConnectionRoute {
   tag: string;
@@ -148,6 +149,7 @@ function getDisplayName(section: NexRoute.ConfigSection) {
 function buildRouteDisplayNames(sections: NexRoute.ConfigSection[]) {
   const labels: Record<string, string> = {
     [DIRECT_ROUTE_TAG]: _('Direct'),
+    [DIRECT_SYSTEM_DNS_ROUTE_TAG]: _('Direct (system DNS)'),
   };
   const serverTags = new Set<string>();
   const openVPNServerTags: Record<string, string> = {};
@@ -591,6 +593,9 @@ function getKnownSources(): ConnectionSource[] {
 function compareRoutes(a: ConnectionRoute, b: ConnectionRoute) {
   const rank = ({ tag }: ConnectionRoute) => {
     if (tag === DIRECT_ROUTE_TAG) {
+      return -2;
+    }
+    if (tag === DIRECT_SYSTEM_DNS_ROUTE_TAG) {
       return -1;
     }
 

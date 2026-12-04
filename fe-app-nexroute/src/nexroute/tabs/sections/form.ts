@@ -190,17 +190,26 @@ export function createSectionContent(section: CBISection) {
 
   o = section.taboption(
     'settings',
-    form.ListValue,
+    form.Flag,
     'direct_dns_native',
     _('Native Direct DNS (experimental)'),
     _(
       'Resolve matching Direct domains before sing-box. Requires the separately installed nexroute-direct-dns helper; unsupported rule sets stay in the core.',
     ),
   );
-  o.value('inherit', _('Use global DNS setting'));
-  o.value('1', _('Enable'));
-  o.value('0', _('Off'));
-  o.default = 'inherit';
+  o.default = '0';
+  o.load = function (section_id: string) {
+    const configured = uci.get(
+      NEXROUTE_UCI_PACKAGE,
+      section_id,
+      'direct_dns_native',
+    );
+    const value =
+      !configured || configured === 'inherit'
+        ? uci.get(NEXROUTE_UCI_PACKAGE, 'settings', 'direct_dns_native')
+        : configured;
+    return ['1', 'true', 'yes', 'on'].includes(`${value ?? ''}`) ? '1' : '0';
+  };
   o.rmempty = false;
   o.retain = true;
   o.depends('action', 'direct');

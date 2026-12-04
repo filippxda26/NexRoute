@@ -385,6 +385,28 @@ it('defaults to Google and keeps extended quality diagnostics opt-in', () => {
   ).toBe('0');
 });
 
+it('shows native Direct DNS only in the section editor and preserves old settings', async () => {
+  const settings = loadShippedConfig();
+  expect(
+    settings.children.find((option) => option.option === 'direct_dns_native'),
+  ).toBeUndefined();
+  harness.uci.set('nexroute', 'settings', 'direct_dns_native', '1');
+  harness.uci.add('nexroute', 'section', 'direct_probe');
+  harness.uci.set('nexroute', 'direct_probe', 'action', 'direct');
+
+  const map = new harness.form.Map('nexroute');
+  const section = map.section(harness.form.GridSection, 'section');
+  harness.bundle.createSectionContent(section);
+  const option = section.children.find(
+    (child) => child.option === 'direct_dns_native',
+  );
+  expect(await option.load('direct_probe')).toBe('1');
+  harness.uci.set('nexroute', 'direct_probe', 'direct_dns_native', '0');
+  expect(await option.load('direct_probe')).toBe('0');
+  harness.uci.set('nexroute', 'direct_probe', 'direct_dns_native', 'inherit');
+  expect(await option.load('direct_probe')).toBe('1');
+});
+
 describe('a subscription tag', () => {
   let list;
   const findOption = (dialog, name) =>
