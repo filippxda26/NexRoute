@@ -72,7 +72,8 @@ t.test("the base table captures the source interfaces, FakeIP and the TProxy inb
 
 t.test("local IPv6 UDP DNS keeps its destination address through NAT", () => {
     let lines = script_lines({ settings: { source_network_interfaces: "br-lan lan2",
-        routing_excluded_ips: "2001:db8::5/128 @mac:02:00:00:00:00:ab", direct_dns_native: "1" } });
+        routing_excluded_ips: "2001:db8::5/128 @mac:02:00:00:00:00:ab", direct_dns_native: "1" },
+        section: [ { ".name": "native", action: "direct", fully_routed_ips: [ "192.168.1.44/32" ] } ] });
     let local = T + "dns_redirect iifname @nexroute_interfaces meta nfproto ipv6 fib daddr . iif type local udp dport 53 counter dnat to :1603";
     before(lines, T + "dns_redirect jump capture_pause", local, "pause precedes local DNS");
     before(lines, T + "dns_redirect ip6 saddr @nexroute_excluded6 counter return", local, "IPv6 exclusions precede local DNS");
@@ -80,6 +81,36 @@ t.test("local IPv6 UDP DNS keeps its destination address through NAT", () => {
     before(lines, T + "dns_redirect iifname @nexroute_interfaces meta l4proto { tcp, udp } th dport 53 jump direct_dns_client", local, "native DNS profiles retain priority");
     before(lines, local, T + "dns_redirect iifname @nexroute_interfaces udp dport 53 counter redirect to :1603", "nonlocal DNS still uses redirect");
     has(lines, T + "dns_redirect iifname @nexroute_interfaces tcp dport 53 counter redirect to :1603");
+});
+
+t.test("native Direct DNS section overrides control both nftables capture paths", () => {
+    for (let global in [ "0", "1" ]) {
+        for (let mode in [ null, "inherit", "0", "1" ]) {
+            let section = { ".name": "direct_dns", action: "direct", fully_routed_ips: [ "192.168.1.44/32" ] };
+            if (mode != null)
+                section.direct_dns_native = mode;
+            let lines = script_lines({ settings: { direct_dns_native: global }, section: [ section ] });
+            let expected = mode == "1" || ((mode == null || mode == "inherit") && global == "1");
+            let set = "add set inet NexRouteTable direct_dns_active { type inet_proto; flags timeout; timeout 15s; }";
+            let client = T + "dns_redirect iifname @nexroute_interfaces meta l4proto { tcp, udp } th dport 53 jump direct_dns_client";
+            let system = T + "system_dns_redirect ip daddr 127.0.0.1 udp dport 53 jump direct_dns_system";
+            for (let line in [ set, client, system ])
+                t.eq(index(lines, line) >= 0, expected, "global " + global + ", section " + (mode ?? "unset") + ": " + line);
+            if (expected) {
+                has(lines, "add chain inet NexRouteTable direct_dns_profiles { }");
+                has(lines, "add chain inet NexRouteTable direct_dns_guard { type filter hook input priority -1; policy accept; }");
+                before(lines, client, T + "dns_redirect iifname @nexroute_interfaces udp dport 53 counter redirect to :1603", "native client before fallback");
+                before(lines, system, T + "system_dns_redirect ip daddr 127.0.0.1 udp dport 53 counter redirect to :1605", "native system before fallback");
+            }
+        }
+    }
+    let lines = script_lines({ settings: { direct_dns_native: "1" }, section: [
+        { ".name": "disabled", action: "direct", enabled: "0", direct_dns_native: "1" },
+        { ".name": "off", action: "direct", direct_dns_native: "0" },
+        { ".name": "bypass", action: "bypass", direct_dns_native: "1" }
+    ] });
+    lacks(lines, "direct_dns_active");
+    lacks(lines, "jump direct_dns_");
 });
 
 t.test("a flow handed to sing-box stays captured whatever the sets hold, and a pause holds back what goes to it", () => {

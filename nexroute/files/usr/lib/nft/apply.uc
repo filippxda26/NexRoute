@@ -134,7 +134,7 @@ function capture_command(active) {
     return [ "nft", join("; ", map(commands, (command) => join(" ", command))) ];
 }
 
-function add_base(settings, excluded_router, excluded) {
+function add_base(settings, excluded_router, excluded, native_dns) {
     let system_tproxy_port = singbox_constants.SYSTEM_TPROXY_INBOUND_PORT;
 
     nft([ "add", "table", "inet", TABLE ]);
@@ -163,7 +163,7 @@ function add_base(settings, excluded_router, excluded) {
     add_chain("dns_redirect", "{ type nat hook prerouting priority " + constants.NFT_DNS_REDIRECT_PRIORITY + "; policy accept; }");
     add_rule("dns_redirect", [ "jump", PAUSE_CHAIN ]);
     add_excluded_returns("dns_redirect", excluded);
-    if (common.bool_option(settings, "direct_dns_native", false)) {
+    if (native_dns) {
         add_set("direct_dns_active", "{ type inet_proto; flags timeout; timeout 15s; }");
         add_chain("direct_dns_client", "{ }");
         add_chain("direct_dns_system", "{ }");
@@ -332,7 +332,7 @@ function add_fakeip_output() {
 
 // Only loopback is captured, so the resolver's upstream queries never come back here;
 // sing-box marks its own sockets, so its queries to the resolver pass.
-function add_router_dns(excluded_router, settings) {
+function add_router_dns(excluded_router, native_dns) {
     add_chain("system_dns_redirect", "{ type nat hook output priority " + constants.NFT_SYSTEM_DNS_REDIRECT_PRIORITY + "; policy accept; }");
     add_rule("system_dns_redirect", [ "jump", PAUSE_CHAIN ]);
     if (excluded_router)
@@ -340,7 +340,7 @@ function add_router_dns(excluded_router, settings) {
     add_rule("system_dns_redirect", [ "meta", "mark", "!=", "0", "return" ]);
     for (let address in [ [ "ip", "127.0.0.1" ], [ "ip6", "::1" ] ])
         for (let proto in [ "tcp", "udp" ]) {
-            if (common.bool_option(settings, "direct_dns_native", false))
+            if (native_dns)
                 add_rule("system_dns_redirect", [ address[0], "daddr", address[1], proto, "dport", "53", "jump", "direct_dns_system" ]);
             add_rule("system_dns_redirect", [ address[0], "daddr", address[1], proto, "dport", "53", "counter", "redirect", "to", ":" + singbox_constants.SYSTEM_DNS_INBOUND_PORT ]);
         }
@@ -368,16 +368,17 @@ function build() {
         die(planned.error);
 
     let excluded = connections.excluded_devices(settings);
+    let native_dns = length(filter(sections, (section) => connections.native_direct_dns_enabled(section, settings))) > 0;
     let kept = [];
     for (let entry in planned.sections)
         push(kept, ...nft_sections.provider_sets(entry.matchers));
     lines = [];
     skipped = [];
-    add_base(settings, excluded.router, excluded);
+    add_base(settings, excluded.router, excluded, native_dns);
     for (let entry in planned.sections)
         add_section_rules(entry.matchers);
     add_fakeip_output();
-    add_router_dns(excluded.router, settings);
+    add_router_dns(excluded.router, native_dns);
     for (let entry in planned.sections)
         fill_section_sets(entry.section, entry.matchers);
 

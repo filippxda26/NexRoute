@@ -33,6 +33,16 @@ function raw_option(section, key) {
 let option = common.option;
 let bool_option = common.bool_option;
 
+// Both the DNS generator and nftables must agree on the effective section opt-in.
+function native_direct_dns_enabled(section, settings) {
+    if (!bool_option(section, "enabled", true) || option(section, "action", "") != "direct")
+        return false;
+    let mode = option(section, "direct_dns_native", "inherit");
+    return mode == "inherit"
+        ? bool_option(settings, "direct_dns_native", false)
+        : bool_option(section, "direct_dns_native", false);
+}
+
 function list_value(section, key) {
     let value = raw_option(section, key);
     if (value == null)
@@ -739,6 +749,7 @@ return {
     download_via_proxy_section,
     option,
     device_matchers,
+    native_direct_dns_enabled,
     excluded_devices,
     load,
     is_connections_action,
