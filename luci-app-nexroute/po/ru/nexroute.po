@@ -2992,3 +2992,24 @@ msgstr "Разрешать домены, совпавшие с правилам�
 
 msgid "Direct (system DNS)"
 msgstr "Direct (системный DNS)"
+
+msgid "Native routing statistics unavailable"
+msgstr "Статистика нативной маршрутизации недоступна"
+
+msgid "Native Direct / Bypass (rule hits, all devices)"
+msgstr "Нативный Direct / Bypass (срабатывания правил, все устройства)"
+
+msgid "Native Direct DNS (upstream responses, all devices)"
+msgstr "Native Direct DNS (ответы резолверов, все устройства)"
+
+msgid "System DNS"
+msgstr "Системный DNS"
+
+msgid "Core DNS"
+msgstr "DNS ядра"
+
+msgid "DNS forwarding errors"
+msgstr "Ошибки перенаправления DNS"
+
+msgid "Native Direct DNS statistics unavailable"
+msgstr "Статистика Native Direct DNS недоступна"

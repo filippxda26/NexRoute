@@ -4,6 +4,8 @@ import {
 } from '../../../helpers/getClashApiUrl';
 import { onMount } from '../../../helpers/onMount';
 import { resetClashApiTransport } from '../../methods/custom/clashApi';
+import { callBaseMethod } from '../../methods/shell/callBaseMethod';
+import { formatNativeMonitoring, NativeMonitoring } from './nativeMonitoring';
 import { pollDelayForDuration } from '../../helpers/pollDelay';
 import { shouldCopyFullMonitoringValue } from './valueCopy';
 import { createPollChain } from '../../helpers/pollChain';
@@ -1370,6 +1372,44 @@ function resetMonitoringState() {
   }
 }
 
+// Independent, read-only snapshot; never changes the Clash connection history.
+let nativeMonitoringPending = false;
+let nativeMonitoringAt = 0;
+
+async function refreshNativeMonitoring() {
+  const target = document.getElementById('monitoring-native-summary');
+  if (
+    !target ||
+    nativeMonitoringPending ||
+    isMonitoringPaused() ||
+    Date.now() - nativeMonitoringAt < 5000
+  ) {
+    return;
+  }
+  nativeMonitoringPending = true;
+  nativeMonitoringAt = Date.now();
+  const mountId = monitoringMountId;
+  try {
+    const result = await callBaseMethod<NativeMonitoring>(
+      NexRoute.AvailableMethods.NATIVE_MONITORING,
+      [],
+      '/usr/bin/nexroute',
+      { timeout: 5000 },
+    );
+    if (
+      monitoringMounted &&
+      mountId === monitoringMountId &&
+      !isMonitoringPaused()
+    ) {
+      target.textContent = formatNativeMonitoring(
+        result.success ? result.data : undefined,
+      );
+    }
+  } finally {
+    nativeMonitoringPending = false;
+  }
+}
+
 // Asks the Clash API directly: an answer is what says there is something to show.
 function onPageMount() {
   onPageUnmount();
@@ -1383,6 +1423,8 @@ function onPageMount() {
   renderControls();
   renderConnections();
   startConnectionsUpdates();
+  nativeMonitoringAt = Date.now() - 5000;
+  void refreshNativeMonitoring();
 
   void loadLocalDeviceNames();
   void loadRouteDisplayNames();
@@ -1395,6 +1437,7 @@ function onPageMount() {
       return;
     }
 
+    void refreshNativeMonitoring();
     if (Date.now() - lastDeviceRefresh >= 30000) {
       void loadLocalDeviceNames();
     }

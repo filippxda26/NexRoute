@@ -52,6 +52,7 @@ type policy struct {
 	plan  relayPlan
 	rules []compiledRule
 	failures chan error
+	monitor nativeDNSCounters
 }
 type compiledRule struct {
 	raw     object
@@ -626,6 +627,8 @@ func prepareIntegrated(input, output, planPath, cache string, period time.Durati
 	return jsonFile(planPath, p)
 }
 func (p *policy) forward(profile relayProfile, network string, src netip.Addr, msg []byte) (response []byte, err error) {
+	direct := p.direct(msg, src, profile)
+	defer func() { p.monitor.record(direct, err) }()
 	defer func() {
 		if err != nil && p.failures != nil {
 			select {
@@ -634,7 +637,7 @@ func (p *policy) forward(profile relayProfile, network string, src netip.Addr, m
 			}
 		}
 	}()
-	if p.direct(msg, src, profile) {
+	if direct {
 		return exchange(network, "127.0.0.1:53", netip.Addr{}, relayMark, msg)
 	}
 	src = src.Unmap()
@@ -885,6 +888,9 @@ func runIntegrated(planPath, pidPath string) error {
 		return e
 	}
 	defer os.Remove(pidPath)
+	statsPath := filepath.Join(filepath.Dir(pidPath), "stats.json")
+	defer os.Remove(statsPath)
+	pol.monitor.publish(statsPath)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	tick := time.NewTicker(5 * time.Second)
@@ -905,6 +911,7 @@ func runIntegrated(planPath, pidPath string) error {
 			if e = arm(); e != nil {
 				return e
 			}
+			pol.monitor.publish(statsPath)
 		case <-refresh:
 			cmd := exec.Command("/etc/init.d/nexroute", "reload", "on_config_change")
 			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}

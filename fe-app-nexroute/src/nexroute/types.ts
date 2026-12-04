@@ -112,6 +112,7 @@ export namespace NexRoute {
     REPORT = 'report',
     CLASH_API = 'clash_api',
     CLASH_SUMMARY = 'clash_summary',
+    NATIVE_MONITORING = 'native_monitoring',
     ENABLE = 'enable',
     DISABLE = 'disable',
     SHOW_CONFIG = 'show_config',
