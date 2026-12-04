@@ -851,14 +851,22 @@ func runIntegrated(planPath, pidPath string) error {
 			return e
 		}
 		closers = append(closers, t)
-		u, e := net.ListenUDP("udp", &net.UDPAddr{IP: addr.IP, Port: addr.Port})
+		prf := profile{Allowed: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")}, integrated: pol, relay: pr}
+		go serveTCP(t, prf, relayMark, slots)
+		u4, e := listenRelayUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: addr.Port})
 		if e != nil {
 			return e
 		}
-		closers = append(closers, u)
-		prf := profile{Allowed: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")}, integrated: pol, relay: pr}
-		go serveTCP(t, prf, relayMark, slots)
-		go serveUDP(u, prf, relayMark, slots)
+		closers = append(closers, u4)
+		go serveUDP(u4, prf, relayMark, slots)
+		if p.IPv6 {
+			u6, e := listenRelayUDP("udp6", &net.UDPAddr{IP: net.IPv6zero, Port: addr.Port})
+			if e != nil {
+				return e
+			}
+			closers = append(closers, u6)
+			go serveUDP(u6, prf, relayMark, slots)
+		}
 	}
 	disarm()
 	defer disarm()

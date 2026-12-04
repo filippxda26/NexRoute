@@ -348,9 +348,36 @@ func (p profile) forward(network string, src netip.Addr, mark int, msg []byte) (
 }
 func serveUDP(c *net.UDPConn, p profile, mark int, slots chan struct{}) {
 	b := make([]byte, 65535)
+	oob := make([]byte, 128)
 	for {
-		n, src, err := c.ReadFromUDPAddrPort(b)
+		var n int
+		var src netip.AddrPort
+		var err error
+		var control []byte
+		if p.integrated == nil {
+			n, src, err = c.ReadFromUDPAddrPort(b)
+		} else {
+			var oobn, flags int
+			n, oobn, flags, src, err = c.ReadMsgUDPAddrPort(b, oob)
+			if err == nil {
+				if flags&syscall.MSG_TRUNC != 0 {
+					continue
+				}
+				if flags&syscall.MSG_CTRUNC != 0 {
+					p.integrated.reportUDPFailure(errors.New("truncated UDP packet info"))
+					continue
+				}
+				control, err = udpReplyControl(append([]byte(nil), oob[:oobn]...), src.Addr().Is6())
+				if err != nil {
+					p.integrated.reportUDPFailure(err)
+					continue
+				}
+			}
+		}
 		if err != nil {
+			if p.integrated != nil {
+				p.integrated.reportUDPFailure(err)
+			}
 			return
 		}
 		if !contains(p.Allowed, src.Addr()) || n < 12 {
@@ -365,8 +392,13 @@ func serveUDP(c *net.UDPConn, p profile, mark int, slots chan struct{}) {
 		go func() {
 			defer func() { <-slots }()
 			response, err := p.forward("udp", src.Addr(), mark, msg)
-			if err == nil {
+			if err != nil {
+				return
+			}
+			if p.integrated == nil {
 				c.WriteToUDPAddrPort(response, src)
+			} else if _, _, err := c.WriteMsgUDPAddrPort(response, control, src); err != nil {
+				p.integrated.reportUDPFailure(err)
 			}
 		}()
 	}
