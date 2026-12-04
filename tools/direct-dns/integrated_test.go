@@ -235,7 +235,11 @@ add chain inet NexRouteTable direct_dns_guard { type filter hook input priority 
 add rule inet NexRouteTable dns_redirect meta l4proto { tcp, udp } th dport 53 jump direct_dns_client
 add rule inet NexRouteTable system_dns_redirect ip daddr 127.0.0.1 meta l4proto { tcp, udp } th dport 53 jump direct_dns_system
 add rule inet NexRouteTable system_dns_redirect ip6 daddr ::1 meta l4proto { tcp, udp } th dport 53 jump direct_dns_system
+add rule inet NexRouteTable direct_dns_guard iifname != "lo" meta l4proto { tcp, udp } th dport 16100-16163 ct status & dnat == 0 drop
+add rule inet NexRouteTable direct_dns_guard iifname != "lo" meta l4proto { tcp, udp } th dport 16100-16163 ct original proto-dst != 53 drop
 add rule inet NexRouteTable direct_dns_guard jump direct_dns_profiles
+add chain inet NexRouteTable test_fw4_input { type filter hook input priority 0; policy accept; }
+add rule inet NexRouteTable test_fw4_input ct status & dnat != 0 meta l4proto { tcp, udp } ct original proto-dst 53 th dport 16100-16163 counter accept
 `
 	cmd := exec.Command("sudo", "unshare", "-n", "sh", "-ec", "nft -f -; nft add element inet NexRouteTable direct_dns_active '{ tcp timeout 15s, udp timeout 15s }'; nft flush set inet NexRouteTable direct_dns_active")
 	cmd.Stdin = strings.NewReader(base + script)

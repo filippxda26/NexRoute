@@ -99,6 +99,11 @@ t.test("native Direct DNS section overrides control both nftables capture paths"
             if (expected) {
                 has(lines, "add chain inet NexRouteTable direct_dns_profiles { }");
                 has(lines, "add chain inet NexRouteTable direct_dns_guard { type filter hook input priority -1; policy accept; }");
+                let no_dnat = T + "direct_dns_guard iifname != lo meta l4proto { tcp, udp } th dport 16100-16163 ct status & dnat == 0 drop";
+                let wrong_port = T + "direct_dns_guard iifname != lo meta l4proto { tcp, udp } th dport 16100-16163 ct original proto-dst != 53 drop";
+                before(lines, no_dnat, wrong_port, "reject only when DNAT bit is absent");
+                before(lines, wrong_port, T + "direct_dns_guard jump direct_dns_profiles", "preserve original port and profile checks");
+                lacks(lines, "ct status != dnat", "do not compare the entire conntrack status");
                 before(lines, client, T + "dns_redirect iifname @nexroute_interfaces udp dport 53 counter redirect to :1603", "native client before fallback");
                 before(lines, system, T + "system_dns_redirect ip daddr 127.0.0.1 udp dport 53 counter redirect to :1605", "native system before fallback");
             }

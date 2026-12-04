@@ -169,7 +169,9 @@ function add_base(settings, excluded_router, excluded, native_dns) {
         add_chain("direct_dns_system", "{ }");
         add_chain("direct_dns_profiles", "{ }");
         add_chain("direct_dns_guard", "{ type filter hook input priority -1; policy accept; }");
-        add_rule("direct_dns_guard", [ "iifname", "!=", "lo", "meta", "l4proto", "{ tcp, udp }", "th", "dport", "16100-16163", "ct", "status", "!=", "dnat", "drop" ]);
+        // Conntrack status is a bitmask. An exact inequality rejects valid DNAT
+        // connections carrying other status bits (e.g. DNAT_DONE).
+        add_rule("direct_dns_guard", [ "iifname", "!=", "lo", "meta", "l4proto", "{ tcp, udp }", "th", "dport", "16100-16163", "ct", "status", "&", "dnat", "==", "0", "drop" ]);
         add_rule("direct_dns_guard", [ "iifname", "!=", "lo", "meta", "l4proto", "{ tcp, udp }", "th", "dport", "16100-16163", "ct", "original", "proto-dst", "!=", "53", "drop" ]);
         add_rule("direct_dns_guard", [ "jump", "direct_dns_profiles" ]);
         add_rule("dns_redirect", [ "iifname", "@" + INTERFACES, "meta", "l4proto", "{ tcp, udp }", "th", "dport", "53", "jump", "direct_dns_client" ]);
