@@ -12,8 +12,10 @@ release.json and SHA256SUMS. The version must use x.y.z format.
 
 INSTALL_COMMAND, when set, goes into release.json as install_command: the release installs
 only with that command, and the Components tab shows it instead of installing the release.
-NEXROUTE_ALL_IN_ONE=1 also builds a universal APK with the LuCI app, Russian
-translation and native DNS helpers. Requires Go and more router storage.
+NEXROUTE_ALL_IN_ONE=1 also builds an APK with the LuCI app, Russian translation
+and native DNS. Set NEXROUTE_ALL_IN_ONE_ARCH to the exact OpenWrt APK architecture
+(e.g. aarch64_cortex-a53) to include only its executable. Without it, the legacy
+universal APK contains every helper archive and requires much more router storage.
 EOF
 }
 
@@ -586,6 +588,7 @@ build_apk_package() {
   local temp_root="$BUILD_DIR/manual/${package_name}.apk-root"
   local temp_scripts="$BUILD_DIR/manual/${package_name}.apk-scripts"
   local maintainer="${10}"
+  local package_arch="${NEXROUTE_APK_ARCH:-noarch}"
 
   rm -rf "$temp_root" "$temp_scripts"
   cp -a "$files_root" "$temp_root"
@@ -602,7 +605,7 @@ build_apk_package() {
     -I "name:${package_name}" \
     -I "version:${package_version}" \
     -I "description:${description}" \
-    -I "arch:noarch" \
+    -I "arch:${package_arch}" \
     -I "license:GPL-2.0-or-later" \
     -I "origin:nexroute" \
     -I "maintainer:${maintainer}" \
@@ -665,6 +668,14 @@ build_all_in_one_apk() {
   local assets="$combined/usr/share/nexroute-direct-dns"
   local hooks="$assets/hooks"
   local selected="$combined/usr/lib/nexroute-direct-dns/selected"
+  local arch="${NEXROUTE_ALL_IN_ONE_ARCH:-}"
+  local package_file="$output_dir/nexroute_${RELEASE_VERSION}.apk"
+  local staged="$BUILD_DIR/manual/native-helper-assets"
+
+  if [[ -n "$arch" ]]; then
+    [[ "$arch" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "Invalid APK architecture: $arch" >&2; return 1; }
+    package_file="$output_dir/nexroute_${RELEASE_VERSION}_${arch}.apk"
+  fi
 
   "$ROOT_DIR/tools/direct-dns/build-release.sh" "$RELEASE_VERSION" "$output_dir"
   "$ROOT_DIR/tools/direct-dns/test-select-helper.sh"
@@ -673,13 +684,26 @@ build_all_in_one_apk() {
   cp -a "$backend_root/." "$app_root/." "$i18n_root/." "$combined/"
   # The combined package owns these files; do not retain split package lists.
   rm -rf "$combined/lib/apk/packages"
-  mkdir -p "$assets" "$hooks" "$selected"
-  cp "$output_dir"/nexroute-direct-dns_"$RELEASE_VERSION"_linux-*.tar.gz "$assets/"
-  cp "$output_dir/DIRECT-DNS-SHA256SUMS" "$assets/"
-  install -m 0755 "$ROOT_DIR/tools/direct-dns/select-helper.sh" "$assets/select-helper.sh"
+  mkdir -p "$hooks"
   cp "$scripts_dir"/backend-*.sh "$hooks/"
-  ln -s ../lib/nexroute-direct-dns/selected/nexroute-direct-dns "$combined/usr/bin/nexroute-direct-dns"
-  printf '%s\n' "$RELEASE_VERSION" > "$assets/version"
+  if [[ -n "$arch" ]]; then
+    # Select and verify the helper at build time, outside the package root.
+    # The resulting executable is an APK-owned file, not an extracted duplicate.
+    rm -rf "$staged"
+    mkdir -p "$staged"
+    ln -s "$output_dir"/nexroute-direct-dns_"$RELEASE_VERSION"_linux-*.tar.gz "$staged/"
+    cp "$output_dir/DIRECT-DNS-SHA256SUMS" "$staged/"
+    printf '%s\n' "$RELEASE_VERSION" > "$staged/version"
+    "$ROOT_DIR/tools/direct-dns/select-helper.sh" "$arch" "$staged" "$combined/usr/bin/nexroute-direct-dns"
+    rm -rf "$staged"
+  else
+    mkdir -p "$selected"
+    cp "$output_dir"/nexroute-direct-dns_"$RELEASE_VERSION"_linux-*.tar.gz "$assets/"
+    cp "$output_dir/DIRECT-DNS-SHA256SUMS" "$assets/"
+    install -m 0755 "$ROOT_DIR/tools/direct-dns/select-helper.sh" "$assets/select-helper.sh"
+    ln -s ../lib/nexroute-direct-dns/selected/nexroute-direct-dns "$combined/usr/bin/nexroute-direct-dns"
+    printf '%s\n' "$RELEASE_VERSION" > "$assets/version"
+  fi
 
   cp "$scripts_dir/backend-pre-install.sh" "$scripts_dir/combined-pre-install.sh"
   cp "$scripts_dir/backend-pre-upgrade.sh" "$scripts_dir/combined-pre-upgrade.sh"
@@ -688,9 +712,17 @@ build_all_in_one_apk() {
 set -e
 [ -z "${IPKG_INSTROOT:-}" ] || exit 0
 assets=/usr/share/nexroute-direct-dns
-arch=$(cat /etc/apk/arch 2>/dev/null || apk --print-arch)
-"$assets/select-helper.sh" "$arch" "$assets" /usr/lib/nexroute-direct-dns/selected/nexroute-direct-dns
+if [ -L /usr/bin/nexroute-direct-dns ]; then
+    arch=$(cat /etc/apk/arch 2>/dev/null || apk --print-arch)
+    "$assets/select-helper.sh" "$arch" "$assets" /usr/lib/nexroute-direct-dns/selected/nexroute-direct-dns
+else
+    [ -x /usr/bin/nexroute-direct-dns ]
+fi
 "$assets/hooks/backend-post-install.sh"
+# Remove the unowned executable left by an older universal installation.
+if [ ! -L /usr/bin/nexroute-direct-dns ]; then
+    rm -f /usr/lib/nexroute-direct-dns/selected/nexroute-direct-dns
+fi
 # Execute the same LuCI defaults as the split packages, without enabling the
 # backend service on a fresh install through default_postinst's init handling.
 for script in /etc/uci-defaults/50_luci-nexroute /etc/uci-defaults/luci-i18n-nexroute-ru; do
@@ -709,22 +741,29 @@ exit 0
 EOF
   chmod 0755 "$scripts_dir"/combined-*.sh
   generate_apk_metadata_files "nexroute" "$combined" "/etc/config/nexroute"
-  build_apk_package "$apk_bin" "nexroute" "$APK_INTERNAL_VERSION" \
+  NEXROUTE_APK_ARCH="${arch:-noarch}" build_apk_package "$apk_bin" "nexroute" "$APK_INTERNAL_VERSION" \
     "$BACKEND_DESCRIPTION (with LuCI, Russian translation and native DNS)" \
     "$BACKEND_DEPENDS_APK luci-base conntrack" "$combined" "$scripts_dir" combined \
-    "$output_dir/nexroute_${RELEASE_VERSION}.apk" "$MAINTAINER" \
+    "$package_file" "$MAINTAINER" \
     -I "provides:luci-app-nexroute=${RELEASE_VERSION} luci-i18n-nexroute-ru=${RELEASE_VERSION}" \
     -I "replaces:luci-app-nexroute luci-i18n-nexroute-ru"
-  verify_apk_metadata "$apk_bin" "$output_dir/nexroute_${RELEASE_VERSION}.apk" nexroute "$APK_INTERNAL_VERSION"
+  verify_apk_metadata "$apk_bin" "$package_file" nexroute "$APK_INTERNAL_VERSION"
   local dump="$BUILD_DIR/manual/combined-metadata.txt"
-  "$apk_bin" adbdump "$output_dir/nexroute_${RELEASE_VERSION}.apk" > "$dump"
+  "$apk_bin" adbdump "$package_file" > "$dump"
   grep -Fq "luci-app-nexroute=${RELEASE_VERSION}" "$dump"
   grep -Fq "luci-i18n-nexroute-ru=${RELEASE_VERSION}" "$dump"
   grep -Fq "nexroute-direct-dns" "$dump"
   test -s "$combined/www/luci-static/resources/view/nexroute/main.js"
   test -s "$combined/usr/lib/lua/luci/i18n/nexroute.ru.lmo"
-  test -L "$combined/usr/bin/nexroute-direct-dns"
-  (cd "$assets" && sha256sum -c DIRECT-DNS-SHA256SUMS)
+  if [[ -n "$arch" ]]; then
+    grep -Fxq "  arch: $arch" "$dump"
+    test -x "$combined/usr/bin/nexroute-direct-dns"
+    test ! -L "$combined/usr/bin/nexroute-direct-dns"
+    test -z "$(find "$assets" -name '*.tar.gz' -print -quit)"
+  else
+    test -L "$combined/usr/bin/nexroute-direct-dns"
+    (cd "$assets" && sha256sum -c DIRECT-DNS-SHA256SUMS)
+  fi
 }
 
 cleanup_work_dir() {
