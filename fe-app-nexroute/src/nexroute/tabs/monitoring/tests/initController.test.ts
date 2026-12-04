@@ -751,12 +751,12 @@ describe('native connections', () => {
     choose('monitoring-route-filter', 'direct-out');
     expect(hosts().sort()).toEqual(['1.1.1.1', '8.8.8.8', 'a.example.com']);
     showTab('monitoring-tab-closed');
-    expect(hosts()).toEqual([]);
+    expect(hosts()).toEqual(['No closed connections']);
     expect(byId('monitoring-route-filter').value).toBe('direct-out');
     choose('monitoring-route-filter', '@native:dns');
     expect(hosts()).toEqual(['dns.example.com']);
     expect(activeCount()).toBe('0');
     showTab('monitoring-tab-active');
-    expect(hosts()).toEqual([]);
+    expect(hosts()).toEqual(['No active connections']);
   });
 });
