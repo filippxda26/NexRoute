@@ -372,6 +372,22 @@ function getRoute(connection: MonitoredConnection): ConnectionRoute | null {
   return tag ? { tag, label: routeLabels[tag] || tag } : null;
 }
 
+// Group Direct implementations in the filter, not in the displayed row.
+function getFilterRoute(
+  connection: MonitoredConnection,
+): ConnectionRoute | null {
+  const route = getRoute(connection);
+  if (
+    route?.tag === DIRECT_SYSTEM_DNS_ROUTE_TAG ||
+    connection.nativeRoute === 'direct' ||
+    connection.nativeRoute === 'dns' ||
+    connection.nativeRoute === 'native'
+  ) {
+    return { tag: DIRECT_ROUTE_TAG, label: _('Direct') };
+  }
+  return route;
+}
+
 function getNetwork(connection: MonitoredConnection): string {
   return normalizeString(connection.metadata?.network).toLowerCase() || '-';
 }
@@ -493,7 +509,7 @@ function matchesConnectionFilters(
 
   if (
     selectedRouteFilter !== ALL_FILTER_VALUE &&
-    getRoute(connection)?.tag !== selectedRouteFilter
+    getFilterRoute(connection)?.tag !== selectedRouteFilter
   ) {
     return false;
   }
@@ -641,9 +657,6 @@ function compareRoutes(a: ConnectionRoute, b: ConnectionRoute) {
     if (tag === DIRECT_ROUTE_TAG) {
       return -2;
     }
-    if (tag === DIRECT_SYSTEM_DNS_ROUTE_TAG) {
-      return -1;
-    }
 
     const index = sectionTags.indexOf(tag);
     return index < 0 ? sectionTags.length : index;
@@ -660,7 +673,7 @@ function getKnownRoutes(): ConnectionRoute[] {
 
   [activeConnections, closedConnections].forEach((connections) =>
     connections.forEach((connection) => {
-      const route = getRoute(connection);
+      const route = getFilterRoute(connection);
       if (route) {
         routes.set(route.tag, route);
       }

@@ -612,7 +612,7 @@ describe('the Monitoring filters', () => {
     expect([hosts(), activeCount()]).toEqual([['a.example.com'], '1']);
   });
 
-  it('distinguishes Direct with system DNS from the ordinary direct route', async () => {
+  it('groups both core Direct routes but retains their row labels', async () => {
     answerWith(
       connection('a'),
       connection('b', { chains: ['direct-system-dns-out'] }),
@@ -621,14 +621,14 @@ describe('the Monitoring filters', () => {
     expect(optionTexts('monitoring-route-filter')).toEqual([
       'All routes',
       'Direct',
-      'Direct (system DNS)',
     ]);
 
-    choose('monitoring-route-filter', 'direct-system-dns-out');
-    expect([hosts(), activeCount()]).toEqual([['b.example.com'], '1']);
-
     choose('monitoring-route-filter', 'direct-out');
-    expect([hosts(), activeCount()]).toEqual([['a.example.com'], '1']);
+    expect(hosts().sort()).toEqual(['a.example.com', 'b.example.com']);
+    expect(activeCount()).toBe('2');
+    expect(
+      rows().some((row) => row.textContent.includes('Direct (system DNS)')),
+    ).toBe(true);
   });
 
   it('combines the device and the route', async () => {
@@ -669,10 +669,13 @@ describe('native connections', () => {
     });
     await openMonitoring();
     expect(rows()).toHaveLength(2);
-    expect(optionTexts('monitoring-route-filter')).toContain('Direct (native)');
-    choose('monitoring-route-filter', '@native:direct');
-    expect(hosts()).toEqual(['8.8.8.8']);
-    expect(byId('monitoring-close-all').disabled).toBe(true);
+    expect(optionTexts('monitoring-route-filter')).toEqual([
+      'All routes',
+      'Direct',
+    ]);
+    choose('monitoring-route-filter', 'direct-out');
+    expect(hosts().sort()).toEqual(['8.8.8.8', 'a.example.com']);
+    expect(byId('monitoring-close-all').disabled).toBe(false);
     choose('monitoring-route-filter', '');
     answer('b');
     await vi.advanceTimersByTimeAsync(2000);
@@ -685,5 +688,70 @@ describe('native connections', () => {
     expect(hosts()).not.toContain('8.8.8.8');
     showTab('monitoring-tab-closed');
     expect(hosts()).toContain('8.8.8.8');
+  });
+
+  it('includes completed native DNS in Direct, without grouping Bypass', async () => {
+    answerWith(
+      connection('a', { chains: ['direct-system-dns-out'] }),
+      connection('proxy', { chains: [], rule: 'final => route(proxy-out)' }),
+    );
+    const now = Date.now();
+    mocks.nativeMonitoring.mockResolvedValue({
+      success: true,
+      data: {
+        connections: {
+          flows: [
+            flow,
+            {
+              ...flow,
+              id: '456',
+              destination: '9.9.9.9',
+              route: 'bypass',
+            },
+            {
+              ...flow,
+              id: '789',
+              destination: '1.1.1.1',
+              route: 'native',
+            },
+          ],
+          total: 3,
+          complete: true,
+        },
+        dns: {
+          direct: 1,
+          core: 0,
+          errors: 0,
+          events: [
+            {
+              id: 'dns-1',
+              domain: 'dns.example.com',
+              source: flow.source,
+              network: 'udp',
+              system: false,
+              qtype: 1,
+              started: now - 20,
+              ended: now,
+              upload: 30,
+              download: 40,
+            },
+          ],
+        },
+      },
+    });
+    await openMonitoring();
+    const options = optionTexts('monitoring-route-filter');
+    expect(options.filter((label) => label === 'Direct')).toHaveLength(1);
+    expect(options).toContain('Bypass (native)');
+    expect(options).not.toContain('Direct (native)');
+    expect(options).not.toContain('Native Direct DNS');
+    expect(options).not.toContain('Direct (system DNS)');
+    expect(options).not.toContain('Native (kernel routing)');
+
+    choose('monitoring-route-filter', 'direct-out');
+    expect(hosts().sort()).toEqual(['1.1.1.1', '8.8.8.8', 'a.example.com']);
+    showTab('monitoring-tab-closed');
+    expect(hosts()).toEqual(['dns.example.com']);
+    expect(byId('monitoring-route-filter').value).toBe('direct-out');
   });
 });
