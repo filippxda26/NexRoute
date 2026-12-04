@@ -434,6 +434,34 @@ t.test("Direct rule sets and regex use the system DNS for queries and captured c
         length(filter(r.rules, (child) => q.has(child.source_mac_address, mac))) > 0) != null);
 });
 
+t.test("native Direct DNS can inherit or override the global setting per section", () => {
+    let sections = [
+        { ".name": "inherit", action: "direct", destinations: "inherit.example" },
+        { ".name": "explicit_inherit", action: "direct", destinations: "explicit.example", direct_dns_native: "inherit" },
+        { ".name": "enabled", action: "direct", destinations: "enabled.example", direct_dns_native: "1" },
+        { ".name": "disabled", action: "direct", destinations: "disabled.example", direct_dns_native: "0" },
+        { ".name": "bypass", action: "bypass", destinations: "bypass.example", direct_dns_native: "1" }
+    ];
+    for (let global in [ "0", "1" ]) {
+        fixture.seed({ settings: { ...DNS, direct_dns_native: global }, section: sections });
+        let context = { service_address: "192.168.1.1", native_direct_rules: [] };
+        let config = generator.build(context);
+        for (let item in [
+            [ "inherit.example", global == "1" ],
+            [ "explicit.example", global == "1" ],
+            [ "enabled.example", true ],
+            [ "disabled.example", false ],
+            [ "bypass.example", false ]
+        ]) {
+            let rule_index = q.dns_rule_index(config, (r) => q.has(r.domain_suffix, item[0]));
+            t.ok(rule_index >= 0, "ordinary DNS rule remains for " + item[0]);
+            t.eq(index(context.native_direct_rules, rule_index) >= 0, item[1], item[0] + " with global " + global);
+        }
+        for (let rule in config.dns.rules)
+            t.eq(rule.__native_direct, null, "internal marker stays out of the core config");
+    }
+});
+
 t.test("quality DNS probes address individual real transports only on the private diagnostic inbound", () => {
     let data = {
         settings: { dns_server: [ "https://dns.google/dns-query", "tls://1.1.1.1" ],

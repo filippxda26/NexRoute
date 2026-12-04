@@ -4112,10 +4112,16 @@ msgstr ""
 msgid "With connection quality logs enabled, also compare Google, Cloudflare, Apple and Yandex and check IPv6 routes"
 msgstr ""
 
+#: fe-app-nexroute/src/nexroute/tabs/sections/form.ts
 #: fe-app-nexroute/src/nexroute/tabs/settings/form/dns.ts
 msgid "Native Direct DNS (experimental)"
 msgstr ""
 
+#: fe-app-nexroute/src/nexroute/tabs/sections/form.ts
 #: fe-app-nexroute/src/nexroute/tabs/settings/form/dns.ts
 msgid "Resolve matching Direct domains before sing-box. Requires the separately installed nexroute-direct-dns helper; unsupported rule sets stay in the core."
+msgstr ""
+
+#: fe-app-nexroute/src/nexroute/tabs/sections/form.ts
+msgid "Use global DNS setting"
 msgstr ""

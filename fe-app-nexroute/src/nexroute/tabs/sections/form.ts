@@ -188,6 +188,24 @@ export function createSectionContent(section: CBISection) {
     return value;
   };
 
+  o = section.taboption(
+    'settings',
+    form.ListValue,
+    'direct_dns_native',
+    _('Native Direct DNS (experimental)'),
+    _(
+      'Resolve matching Direct domains before sing-box. Requires the separately installed nexroute-direct-dns helper; unsupported rule sets stay in the core.',
+    ),
+  );
+  o.value('inherit', _('Use global DNS setting'));
+  o.value('1', _('Enable'));
+  o.value('0', _('Off'));
+  o.default = 'inherit';
+  o.rmempty = false;
+  o.retain = true;
+  o.depends('action', 'direct');
+  o.modalonly = true;
+
   const dnsServerOption = section.taboption(
     'settings',
     form.DynamicList,

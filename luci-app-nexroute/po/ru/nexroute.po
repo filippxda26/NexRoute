@@ -2989,3 +2989,6 @@ msgstr "Прямой DNS для Direct (экспериментально)"
 
 msgid "Resolve matching Direct domains before sing-box. Requires the separately installed nexroute-direct-dns helper; unsupported rule sets stay in the core."
 msgstr "Разрешать домены, совпавшие с правилами Direct, до передачи запроса в sing-box. Требуется отдельно установленный компонент nexroute-direct-dns; неподдерживаемые наборы правил обрабатываются ядром."
+
+msgid "Use global DNS setting"
+msgstr "По общей настройке DNS"

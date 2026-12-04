@@ -21,7 +21,8 @@ function spec() {
 
 function prepare(text, settings, direct_rules) {
     fs.unlink(PENDING);
-    if (!common.bool_option(settings, "direct_dns_native", false))
+    // The generator has already applied the per-section setting and global default.
+    if (length(direct_rules ?? []) == 0)
         return text;
     let config = common.parse_json(text);
     let scoped = false;

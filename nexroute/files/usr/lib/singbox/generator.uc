@@ -1973,7 +1973,12 @@ function build(context) {
     for (let section in sections) {
         let start = length(config.dns.rules);
         add_route_for_section(config, section);
-        if (option(section, "action", "") == "direct")
+        // Inherit the existing global opt-in unless this Direct section overrides it.
+        let native_mode = option(section, "direct_dns_native", "inherit");
+        let native_enabled = native_mode == "inherit"
+            ? bool_option(settings, "direct_dns_native", false)
+            : bool_option(section, "direct_dns_native", false);
+        if (option(section, "action", "") == "direct" && native_enabled)
             for (let i = start; i < length(config.dns.rules); i++)
                 config.dns.rules[i].__native_direct = true;
     }
