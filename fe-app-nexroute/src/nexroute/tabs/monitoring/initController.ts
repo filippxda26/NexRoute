@@ -331,6 +331,10 @@ function getRoute(connection: MonitoredConnection): ConnectionRoute | null {
   return tag ? { tag, label: routeLabels[tag] || tag } : null;
 }
 
+function getRouteFilterTag(tag?: string): string | undefined {
+  return tag === DIRECT_SYSTEM_DNS_ROUTE_TAG ? DIRECT_ROUTE_TAG : tag;
+}
+
 function getNetwork(connection: MonitoredConnection): string {
   return normalizeString(connection.metadata?.network).toLowerCase() || '-';
 }
@@ -449,7 +453,7 @@ function matchesConnectionFilters(
 
   if (
     selectedRouteFilter !== ALL_FILTER_VALUE &&
-    getRoute(connection)?.tag !== selectedRouteFilter
+    getRouteFilterTag(getRoute(connection)?.tag) !== selectedRouteFilter
   ) {
     return false;
   }
@@ -595,9 +599,6 @@ function compareRoutes(a: ConnectionRoute, b: ConnectionRoute) {
     if (tag === DIRECT_ROUTE_TAG) {
       return -2;
     }
-    if (tag === DIRECT_SYSTEM_DNS_ROUTE_TAG) {
-      return -1;
-    }
 
     const index = sectionTags.indexOf(tag);
     return index < 0 ? sectionTags.length : index;
@@ -610,12 +611,15 @@ function compareRoutes(a: ConnectionRoute, b: ConnectionRoute) {
 }
 
 function getKnownRoutes(): ConnectionRoute[] {
-  const routes = new Map<string, ConnectionRoute>();
+  // Direct remains selectable even when the core has no direct connections.
+  const routes = new Map<string, ConnectionRoute>([
+    [DIRECT_ROUTE_TAG, { tag: DIRECT_ROUTE_TAG, label: _('Direct') }],
+  ]);
 
   [activeConnections, closedConnections].forEach((connections) =>
     connections.forEach((connection) => {
       const route = getRoute(connection);
-      if (route) {
+      if (route && getRouteFilterTag(route.tag) !== DIRECT_ROUTE_TAG) {
         routes.set(route.tag, route);
       }
     }),

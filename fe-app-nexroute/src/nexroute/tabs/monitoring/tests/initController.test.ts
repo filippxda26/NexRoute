@@ -607,7 +607,7 @@ describe('the Monitoring filters', () => {
     expect([hosts(), activeCount()]).toEqual([['a.example.com'], '1']);
   });
 
-  it('distinguishes Direct with system DNS from the ordinary direct route', async () => {
+  it('groups both core Direct routes in one filter', async () => {
     answerWith(
       connection('a'),
       connection('b', { chains: ['direct-system-dns-out'] }),
@@ -616,14 +616,26 @@ describe('the Monitoring filters', () => {
     expect(optionTexts('monitoring-route-filter')).toEqual([
       'All routes',
       'Direct',
-      'Direct (system DNS)',
     ]);
 
-    choose('monitoring-route-filter', 'direct-system-dns-out');
-    expect([hosts(), activeCount()]).toEqual([['b.example.com'], '1']);
+    choose('monitoring-route-filter', 'direct-out');
+    expect(hosts().sort()).toEqual(['a.example.com', 'b.example.com']);
+    expect(activeCount()).toBe('2');
+  });
+
+  it('keeps Direct selectable without any observed direct connections', async () => {
+    answerWith(connection('a', { chains: [], rule: 'final => route(proxy)' }));
+    await openMonitoring();
+    expect(optionTexts('monitoring-route-filter')).toEqual([
+      'All routes',
+      'Direct',
+      'proxy',
+    ]);
 
     choose('monitoring-route-filter', 'direct-out');
-    expect([hosts(), activeCount()]).toEqual([['a.example.com'], '1']);
+    expect(activeCount()).toBe('0');
+    expect(hosts()).toEqual(['No active connections']);
+    expect(byId('monitoring-route-filter').value).toBe('direct-out');
   });
 
   it('combines the device and the route', async () => {
