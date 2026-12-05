@@ -615,23 +615,36 @@ describe('the Monitoring filters', () => {
     expect([hosts(), activeCount()]).toEqual([['b.example.com'], '1']);
 
     choose('monitoring-route-filter', 'direct-out');
-    expect([hosts(), activeCount()]).toEqual([['No active connections'], '0']);
+    expect([hosts(), activeCount()]).toEqual([['a.example.com'], '1']);
   });
 
-  it('groups both core Direct tags without showing transport rows', async () => {
+  it('shows active and closed transport rows for both core Direct tags', async () => {
+    const tcp = connection('a', { destinationIP: '192.0.2.1' });
+    const udp = connection('c');
     answerWith(
-      connection('a'),
+      { ...tcp, metadata: { ...tcp.metadata, host: '' } },
       connection('b', { chains: ['direct-system-dns-out'] }),
+      { ...udp, metadata: { ...udp.metadata, network: 'udp' } },
+      connection('d', { chains: [], rule: 'final => route(proxy)' }),
     );
     await openMonitoring();
     expect(optionTexts('monitoring-route-filter')).toEqual([
       'All routes',
       'Direct',
+      'proxy',
     ]);
 
     choose('monitoring-route-filter', 'direct-out');
-    expect(hosts()).toEqual(['No active connections']);
+    const directHosts = ['192.0.2.1', 'b.example.com', 'c.example.com'];
+    expect(hosts().sort()).toEqual(directHosts);
+    expect(activeCount()).toBe('3');
+    expect(byId('monitoring-close-all').disabled).toBe(false);
+
+    answerWith();
+    await vi.advanceTimersByTimeAsync(2000);
     expect(activeCount()).toBe('0');
+    showTab('monitoring-tab-closed');
+    expect(hosts().sort()).toEqual(directHosts);
   });
 
   it('keeps Direct selectable without any observed direct connections', async () => {
@@ -722,12 +735,12 @@ describe('Direct DNS history', () => {
     await openMonitoring();
     choose('monitoring-route-filter', 'direct-out');
     expect(hosts().sort()).toEqual([
-      'No active connections',
+      'a.example.com',
       'example.ru',
       'ipmatch.exampleA',
       'ozon.ru',
     ]);
-    expect(activeCount()).toBe('3');
+    expect(activeCount()).toBe('4');
     expect(byId('monitoring-connections').textContent).toContain(
       'dns/udp · direct_ipmatch',
     );
@@ -764,7 +777,7 @@ describe('Direct DNS history', () => {
 
 describe('Native Direct DNS active monitoring', () => {
   it('keeps in-flight DNS separate from Clash and moves only confirmed completions to history', async () => {
-    answer('a');
+    answerWith(connection('a', { chains: [], rule: 'final => route(proxy)' }));
     const event = {
       id: 'native-in-flight',
       domain: 'example.ru',

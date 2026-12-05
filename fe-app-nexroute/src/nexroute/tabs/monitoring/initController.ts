@@ -503,10 +503,6 @@ function matchesConnectionFilters(
     return false;
   }
 
-  if (selectedRouteFilter === DIRECT_ROUTE_TAG && !connection.dnsEvent) {
-    return false;
-  }
-
   if (
     selectedRouteFilter !== ALL_FILTER_VALUE &&
     getRouteFilterTag(getRoute(connection)?.tag) !== selectedRouteFilter
