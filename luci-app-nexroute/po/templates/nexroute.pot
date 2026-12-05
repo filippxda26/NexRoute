@@ -4136,7 +4136,7 @@ msgid "s"
 msgstr ""
 
 #: fe-app-nexroute/src/nexroute/tabs/sections/form.ts
-msgid "Resolve matching domains through system DNS and bypass sing-box for subsequent TCP/UDP connections to verified addresses. Temporary address rules are scoped to the client and DNS lifetime. Shared IP addresses cannot always distinguish domains; unsupported or detected conflicting answers fall back to sing-box."
+msgid "For matching rules of this Direct section only, resolve through system DNS and bypass sing-box for subsequent TCP/UDP connections to verified addresses. Other traffic retains its normal routing. Temporary rules are scoped to the client and DNS lifetime; unsupported or detected conflicting answers fall back to sing-box."
 msgstr ""
 
 msgid "IP matcher available; apply settings to activate."

@@ -224,10 +224,6 @@ t.test("section rules keep configuration order and reach only the traffic their 
     let lines = script_lines({ settings: {}, section: priority_sections() });
     let local = "ip daddr != @localv4 ";
     has(lines, "add set inet NexRouteTable nexroute_rule_bypass_first_subnets { type ipv4_addr; flags interval; auto-merge; }");
-    before(lines, T + "priority_rules iifname @nexroute_interfaces ip saddr @nexroute_rule_bypass_first_fully_sources " + local +
-        "ip daddr != 198.18.0.0/16 ct state { new, established, related } ct mark set ct mark | 0x40000000",
-        T + "priority_rules iifname @nexroute_interfaces ip saddr @nexroute_rule_bypass_first_fully_sources " + local +
-        "ip daddr != 198.18.0.0/16 counter accept", "observe bypass without altering its verdict");
     has(lines, T + "priority_rules iifname @nexroute_interfaces ip saddr @nexroute_rule_bypass_first_fully_sources " + local + "ip daddr != 198.18.0.0/16 counter accept",
         "a fully routed bypass takes real addresses");
     has(lines, T + "priority_rules iifname @nexroute_interfaces ip6 saddr @nexroute_rule_bypass_first_fully_sources6 ip6 daddr != @localv6 ip6 daddr != 2001:2::/112 counter accept");
@@ -587,13 +583,29 @@ t.test("domain-only full Direct gets client-scoped timeout sets at section prior
     lacks(off, "nexroute_rule_domains_dns4");
 });
 
-t.test("unclassified real-IP traffic is observable after FakeIP classification", () => {
-    let lines = script_lines({});
-    let mark = "ct direction original meta l4proto { tcp, udp } meta mark & 0x14000000 == 0 ct mark & 0x14000000 == 0 ct state { new, established, related } ct mark set ct mark | 0x40000000";
-    has(lines, T + "mangle iifname @nexroute_interfaces " + mark);
-    has(lines, T + "mangle_output " + mark);
-    before(lines, T + "mangle iifname @nexroute_interfaces ip daddr 198.18.0.0/16 meta l4proto tcp meta mark set 0x04000000 counter",
-        T + "mangle iifname @nexroute_interfaces " + mark, "do not classify FakeIP capture as native Direct");
+t.test("native transport labels only matches of opted-in Direct sections", () => {
+    let sections = [
+        { ".name": "ordinary", action: "direct", destinations: "9.9.9.9" },
+        { ".name": "bypass", action: "bypass", destinations: "4.4.4.4" },
+        { ".name": "selected", action: "direct", direct_ipmatch: "1", destinations: "8.8.8.8 example.com" },
+        { ".name": "disabled", action: "direct", enabled: "0", direct_ipmatch: "1", destinations: "1.1.1.1" },
+        { ".name": "proxy", action: "connection", destinations: "0.0.0.0/0" }
+    ];
+    let lines = script_lines({ section: sections });
+    let mark = "ct mark set ct mark | 0x40000000";
+    let marked = filter(lines, (line) => index(line, mark) >= 0);
+    t.ok(length(marked) > 0);
+    for (let line in marked)
+        t.ok(index(line, "@nexroute_rule_selected_") >= 0, "mark must require an opted-in destination: " + line);
+    lacks(lines, "nexroute_rule_ordinary_dns4");
+    lacks(lines, "nexroute_rule_bypass_dns4");
+    lacks(lines, "nexroute_rule_disabled_dns4");
+    sections[2].direct_ipmatch = "0";
+    // Keep legacy DNS enabled: it must not activate transport rules.
+    sections[2].direct_dns_native = "1";
+    let off = script_lines({ section: sections });
+    lacks(off, "direct_transport_active");
+    lacks(off, "0x40000000");
 });
 
 t.done();

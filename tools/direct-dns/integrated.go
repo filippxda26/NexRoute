@@ -615,6 +615,16 @@ func (p *policy) forward(profile relayProfile, network string, src netip.Addr, m
 		}, p.ipmatch.check)
 }
 
+// An independently configured legacy DNS-only section keeps its DNS path
+// even while another section opts into native transport.
+func (p *policy) legacyDirectSection(name string) bool {
+	if p.plan.IPMatch == nil || name == "" { return false }
+	for _, s := range p.plan.IPMatch.Sections {
+		if s.Name == name { return s.Action == "direct" && !s.Enabled }
+	}
+	return false
+}
+
 // The marked resolver and transparent fallback stay owned by the relay.
 // Dependencies permit genuine loopback DNS exchange tests without nft privileges.
 func (p *policy) forwardWith(profile relayProfile, network string, src netip.Addr, msg []byte,
@@ -640,6 +650,17 @@ func (p *policy) forwardWith(profile relayProfile, network string, src netip.Add
 		if p.native != nil { generation = p.native.before() }
 		match := check(req)
 		ipEvent.MatchUS = match.MatchUS
+		if p.native != nil && !match.Probe &&
+			(match.Reason == "section_dns_rule" || match.Reason == "section_route_rule") &&
+			p.legacyDirectSection(match.Rule) && p.direct(msg, src, profile) {
+			ipEvent.IPMatch = false
+			ipEvent.Outcome = ""
+			ipEvent.MatchUS = 0
+			response, err = resolve(10*time.Second)
+			if err == nil { p.native.observeFallback(profile, src, msg, response) }
+			p.history.finish(ipEvent, response, err)
+			return response, err
+		}
 		if match.Probe {
 			ipEvent.ResolutionAttempted = true
 			start := time.Now()

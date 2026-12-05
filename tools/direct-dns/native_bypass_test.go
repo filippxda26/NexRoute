@@ -74,3 +74,39 @@ func TestNativeBypassProviderGeneration(t *testing.T) {
 	if len(n.leases)!=0||n.before()==old{t.Fatal("provider change did not invalidate leases")}
 	if n.install(old,profile,src,q,ipTestReply(q,"8.8.8.8"),"direct"){t.Fatal("stale generation accepted")}
 }
+
+
+func TestNativeBypassOnlyOptedInSection(t *testing.T) {
+	legacy:=ipTestSection("legacy","direct",object{"domain":"legacy.test"})
+	legacy.Enabled=false
+	legacy.DNS=[]object{{"domain":"legacy.test","action":"route","server":"dnsmasq-server"}}
+	selected:=ipTestSection("selected","direct",object{"domain":"selected.test"})
+	p:=ipTestPlan(legacy,selected)
+	p.Rules=[]object{{"__native_direct":true,"domain":"legacy.test","action":"route","server":"dnsmasq-server"}}
+	pol,e:=makePolicy(p)
+	if e!=nil{t.Fatal(e)}
+	n:=newNativeBypass(p,func(string)error{return nil})
+	n.start()
+	pol.native=n
+	m:=ipTestMatcher(t,p)
+	check:=func(r ipMatchRequest)ipMatchResult{r.Version=ipmatchProtocol;return m.decision(r)}
+	profile:=relayProfile{Inbound:systemInbound}
+	src:=netip.MustParseAddr("127.0.0.1")
+	for _,name:=range []string{"legacy.test","selected.test","unmatched.test"}{
+		q:=query(name,1)
+		ip:="8.8.4.4"
+		if name=="selected.test"{ip="8.8.8.8"}
+		resolve:=func(time.Duration)([]byte,error){return ipTestReply(q,ip),nil}
+		fallback:=func()([]byte,error){return ipTestReply(q,"198.18.0.1"),nil}
+		r,e:=pol.forwardWith(profile,"udp",src,q,resolve,fallback,check)
+		if e!=nil{t.Fatal(e)}
+		ips,e:=ipAnswerIPs(q,r)
+		if e!=nil||len(ips)!=1{t.Fatal(ips,e)}
+		want:=ip
+		if name=="unmatched.test"{want="198.18.0.1"}
+		if ips[0].String()!=want{t.Fatal(name,ips)}
+		if name=="legacy.test"&&len(n.leases)!=0{t.Fatal("legacy DNS-only section changed transport")}
+	}
+	if len(n.leases)!=1{t.Fatal("unexpected leases",n.leases)}
+	for _,l:=range n.leases{if !strings.Contains(l.set,"_selected_"){t.Fatal(l)}}
+}

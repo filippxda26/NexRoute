@@ -134,7 +134,7 @@ function capture_command(active) {
     return [ "nft", join("; ", map(commands, (command) => join(" ", command))) ];
 }
 
-function add_base(settings, excluded_router, excluded, native_dns) {
+function add_base(settings, excluded_router, excluded, native_dns, native_transport) {
     let system_tproxy_port = singbox_constants.SYSTEM_TPROXY_INBOUND_PORT;
 
     nft([ "add", "table", "inet", TABLE ]);
@@ -165,7 +165,8 @@ function add_base(settings, excluded_router, excluded, native_dns) {
     add_excluded_returns("dns_redirect", excluded);
     if (native_dns) {
         add_set("direct_dns_active", "{ type inet_proto; flags timeout; timeout 15s; }");
-        add_set("direct_transport_active", "{ type inet_proto; flags timeout; timeout 15s; }");
+        if (native_transport)
+            add_set("direct_transport_active", "{ type inet_proto; flags timeout; timeout 15s; }");
         add_chain("direct_dns_client", "{ }");
         add_chain("direct_dns_system", "{ }");
         add_chain("direct_dns_profiles", "{ }");
@@ -197,9 +198,10 @@ function add_base(settings, excluded_router, excluded, native_dns) {
     add_rule("mangle", [ "iifname", "@" + INTERFACES, "ip6", "daddr", "@" + LOCAL6, "return" ]);
     // Keep an existing flow on the direct path even after the DNS TTL expires.
     // The mask excludes flows held by either sing-box inbound.
-    add_rule("mangle", [ "iifname", "@" + INTERFACES, "ct", "direction", "original",
-        "ct", "state", "{ new, established }", "ct", "mark", "&", "0x54000000", "==", constants.NFT_DIRECT_CT_MARK,
-        "meta", "l4proto", "{ tcp, udp }", "counter", "accept" ]);
+    if (native_transport)
+        add_rule("mangle", [ "iifname", "@" + INTERFACES, "ct", "direction", "original",
+            "ct", "state", "{ new, established }", "ct", "mark", "&", "0x54000000", "==", constants.NFT_DIRECT_CT_MARK,
+            "meta", "l4proto", "{ tcp, udp }", "counter", "accept" ]);
     add_rule("mangle", [ "jump", "priority_rules" ]);
     for (let pair in [ [ "ip", FAKEIP4 ], [ "ip6", FAKEIP6 ] ])
         for (let proto in [ "tcp", "udp" ])
@@ -227,9 +229,10 @@ function add_base(settings, excluded_router, excluded, native_dns) {
     add_rule("mangle_output", [ "meta", "mark", "&", OUTBOUND_MARK, "==", OUTBOUND_MARK, "counter", "return" ]);
     // The resolver's own upstream queries never go through a section.
     add_rule("mangle_output", [ "meta", "l4proto", "{ tcp, udp }", "th", "dport", "53", "return" ]);
-    add_rule("mangle_output", [ "ct", "direction", "original", "ct", "state", "{ new, established }",
-        "ct", "mark", "&", "0x54000000", "==", constants.NFT_DIRECT_CT_MARK,
-        "meta", "l4proto", "{ tcp, udp }", "counter", "accept" ]);
+    if (native_transport)
+        add_rule("mangle_output", [ "ct", "direction", "original", "ct", "state", "{ new, established }",
+            "ct", "mark", "&", "0x54000000", "==", constants.NFT_DIRECT_CT_MARK,
+            "meta", "l4proto", "{ tcp, udp }", "counter", "accept" ]);
     add_rule("mangle_output", [ "jump", "priority_output_rules" ]);
 }
 
@@ -276,10 +279,10 @@ function section_rule(m, family, match_args, match_source, mark) {
     return args;
 }
 
-// Observe an explicit bypass in a separate non-terminal rule. Untracked packets
-// still reach the original verdict. No packet mark or routing policy is changed.
+// Only an explicitly opted-in Direct section may label a flow for native
+// monitoring and route retention. Ordinary Direct/Bypass rules are unchanged.
 function add_section_priority_rule(chain, m, args) {
-    if (m.action == "bypass")
+    if (m.action == "bypass" && m.dynamic_direct)
         add_rule(chain, [ ...slice(args, 0, length(args) - 2), "ct", "state", "{ new, established, related }",
             "ct", "mark", "set", "ct", "mark", "|", constants.NFT_DIRECT_CT_MARK ]);
     add_rule(chain, args);
@@ -424,17 +427,11 @@ function build() {
         push(kept, ...nft_sections.provider_sets(entry.matchers));
     lines = [];
     skipped = [];
-    add_base(settings, excluded.router, excluded, native_dns);
+    let native_transport = length(filter(planned.sections, (entry) => entry.matchers.dynamic_direct)) > 0;
+    add_base(settings, excluded.router, excluded, native_dns, native_transport);
     for (let entry in planned.sections)
         add_section_rules(entry.matchers);
     add_fakeip_output();
-    // Unclassified real-IP traffic also leaves through ordinary kernel routing.
-    // Mark only original TCP/UDP flows that did not receive a capture mark.
-    let unmatched = [ "ct", "direction", "original", "meta", "l4proto", "{ tcp, udp }",
-        "meta", "mark", "&", "0x14000000", "==", "0", "ct", "mark", "&", "0x14000000", "==", "0",
-        "ct", "state", "{ new, established, related }", "ct", "mark", "set", "ct", "mark", "|", constants.NFT_DIRECT_CT_MARK ];
-    add_rule("mangle", [ "iifname", "@" + INTERFACES, ...unmatched ]);
-    add_rule("mangle_output", unmatched);
     add_router_dns(excluded.router, native_dns);
     for (let entry in planned.sections)
         fill_section_sets(entry.section, entry.matchers);
