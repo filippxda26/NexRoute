@@ -35,9 +35,7 @@ function coreDnsEvents(lines: string[]): DirectDnsEvent[] {
   const pending = new Map<string, PendingQuery>();
   const sources = new Map<string, { source?: string; system: boolean }>();
   for (const line of lines) {
-    const match = line.match(
-      /sing-box\[(\d+)\]:.*?\[(\d+)\s+[^\]]+\]\s+(.+)$/,
-    );
+    const match = line.match(/sing-box\[(\d+)\]:.*?\[(\d+)\s+[^\]]+\]\s+(.+)$/);
     if (!match) {
       continue;
     }
