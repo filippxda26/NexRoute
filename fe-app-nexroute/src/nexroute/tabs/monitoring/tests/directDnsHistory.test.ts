@@ -116,7 +116,7 @@ describe('Native Direct DNS active snapshots', () => {
 });
 
 describe('IPMatch history', () => {
-  it('preserves fallback evidence and IP details without inventing addresses', () => {
+  it('excludes fallback events and preserves other IP match outcomes', () => {
     const event = {
       id: 'ip-1',
       domain: 'example.test',
@@ -133,11 +133,15 @@ describe('IPMatch history', () => {
       resolve_ms: 8,
       match_us: 42,
     };
-    expect(directDnsEvents({ events: [event] })[0]).toMatchObject({
-      ...event,
-      id: 'relay:ip-1',
-      network: 'dns/udp · nexroute-direct-dns',
-    });
+    const direct = { ...event, id: 'direct', outcome: 'direct' as const };
+    const error = { ...event, id: 'error', outcome: 'error' as const };
+    expect(directDnsEvents({ events: [event, direct, error] })).toEqual([
+      { ...direct, id: 'relay:direct', network: 'dns/udp · nexroute-direct-dns' },
+      { ...error, id: 'relay:error', network: 'dns/udp · nexroute-direct-dns' },
+    ]);
+    expect(
+      directDnsActiveEvents({ active: [{ ...event, ended: 0 }] }),
+    ).toEqual([]);
     expect(
       directDnsActiveEvents({
         active: [{ ...event, ended: 0, outcome: 'checking' }],

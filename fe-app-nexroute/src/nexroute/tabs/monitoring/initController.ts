@@ -362,10 +362,7 @@ function getRoute(connection: MonitoredConnection): ConnectionRoute | null {
     if (outcome === 'error') {
       return { tag: '@ipmatch-error', label: _('IP match error') };
     }
-    return {
-      tag: '@ipmatch-fallback',
-      label: _('IP match fallback to sing-box'),
-    };
+    return null;
   }
   if (connection.dnsEvent) {
     return { tag: DIRECT_ROUTE_TAG, label: _('Direct') };

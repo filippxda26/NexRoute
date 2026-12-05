@@ -184,6 +184,16 @@ function coreDnsEvents(lines: string[], timezone?: string): DirectDnsEvent[] {
   return events;
 }
 
+// Fallbacks are hand-offs to the core, not completed Direct DNS exchanges.
+function isMonitoredDnsEvent(event: DirectDnsEvent): boolean {
+  return (
+    !event.ipmatch ||
+    event.outcome === 'direct' ||
+    event.outcome === 'checking' ||
+    event.outcome === 'error'
+  );
+}
+
 export function directDnsEvents(
   snapshot?: DirectDnsSnapshot,
 ): DirectDnsEvent[] {
@@ -194,6 +204,7 @@ export function directDnsEvents(
       .filter(
         (event) =>
           event &&
+          isMonitoredDnsEvent(event) &&
           typeof event.id === 'string' &&
           typeof event.domain === 'string' &&
           event.domain &&
@@ -223,6 +234,7 @@ export function directDnsActiveEvents(
     .filter(
       (event) =>
         event &&
+        isMonitoredDnsEvent(event) &&
         typeof event.id === 'string' &&
         typeof event.domain === 'string' &&
         event.domain &&

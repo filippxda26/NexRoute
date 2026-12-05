@@ -3017,9 +3017,6 @@ msgstr "Ретранслятор Native Direct DNS не установлен."
 msgid "Could not check IP matcher availability."
 msgstr "Не удалось проверить доступность компонента IP-проверки."
 
-msgid "IP match fallback to sing-box"
-msgstr "IP-проверка: передано в sing-box"
-
 msgid "IP match error"
 msgstr "IP-проверка: ошибка"
 

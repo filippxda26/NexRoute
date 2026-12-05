@@ -4151,9 +4151,6 @@ msgstr ""
 msgid "Could not check IP matcher availability."
 msgstr ""
 
-msgid "IP match fallback to sing-box"
-msgstr ""
-
 msgid "IP match error"
 msgstr ""
 
