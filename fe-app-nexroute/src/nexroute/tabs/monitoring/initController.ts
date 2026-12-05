@@ -8,6 +8,7 @@ import { callBaseMethod } from '../../methods/shell/callBaseMethod';
 import {
   directDnsActiveEvents,
   directDnsEvents,
+  DirectDnsEvent,
   DirectDnsSnapshot,
 } from './directDnsHistory';
 import { pollDelayForDuration } from '../../helpers/pollDelay';
@@ -75,6 +76,7 @@ interface ClashConnectionsPayload {
 interface MonitoredConnection extends ClashConnection {
   id: string;
   dnsEvent?: boolean;
+  dnsIPMatch?: DirectDnsEvent;
   dnsDurationMs?: number;
   dnsDurationResolutionMs?: number;
   closedAt?: number;
@@ -352,6 +354,19 @@ function getTargetCellParts(connection: MonitoredConnection): {
 // The core lists the chain from the outbound that dialed back to the rule's, so the rule's
 // outermost known outbound names the route.
 function getRoute(connection: MonitoredConnection): ConnectionRoute | null {
+  if (connection.dnsIPMatch && connection.dnsIPMatch.outcome !== 'direct') {
+    const outcome = connection.dnsIPMatch.outcome;
+    if (outcome === 'checking') {
+      return { tag: '@ipmatch-checking', label: _('IP match checking') };
+    }
+    if (outcome === 'error') {
+      return { tag: '@ipmatch-error', label: _('IP match error') };
+    }
+    return {
+      tag: '@ipmatch-fallback',
+      label: _('IP match fallback to sing-box'),
+    };
+  }
   if (connection.dnsEvent) {
     return { tag: DIRECT_ROUTE_TAG, label: _('Direct') };
   }
@@ -449,6 +464,7 @@ function getSearchValues(connection: MonitoredConnection): string[] {
   return [
     connection.id,
     target.primary,
+    dnsIPMatchDetail(connection),
     getNetwork(connection),
     getRoute(connection)?.label || '',
     formatConnectionDuration(connection),
@@ -461,6 +477,8 @@ function getSearchValues(connection: MonitoredConnection): string[] {
 // The destination reported by the core is not necessarily the proxy's outbound address.
 // A domain without a known IP remains visible in the unfiltered view.
 function getDestinationIpFamily(connection: MonitoredConnection): IpFilter {
+  if (connection.dnsIPMatch?.qtype === 1) return 'v4';
+  if (connection.dnsIPMatch?.qtype === 28) return 'v6';
   const metadata = connection.metadata;
   const addresses = connection.dnsEvent
     ? [metadata?.sourceIP]
@@ -826,6 +844,47 @@ function renderControls() {
   }
 }
 
+function dnsIPMatchDetail(connection: MonitoredConnection): string {
+  const event = connection.dnsIPMatch;
+  if (!event) return '';
+  const reasons: Record<string, string> = {
+    all_addresses_match: _('All addresses match Direct'),
+    no_match: _('No matching IP rule'),
+    unknown_rule: _('Unsupported or unavailable rule'),
+    higher_priority_rule: _('Higher priority section matched'),
+    section_route_rule: _('Higher priority section matched'),
+    section_dns_rule: _('Explicit DNS rule matched'),
+    reserved_or_static_dns: _('Reserved or static DNS record'),
+    local_zone: _('Local DNS zone'),
+    no_ip_candidate: _('No eligible IP rule'),
+    unsupported_dns_response: _('Unsupported DNS response'),
+    unsupported_question: _('Unsupported DNS question'),
+    mixed_sections: _('Mixed Direct sections'),
+    generation_changed: _('Rule set generation changed'),
+    ipmatch_unavailable: _('IP matcher unavailable'),
+    resolver_failed: _('Real DNS resolver failed'),
+    fakeip_answer: _('FakeIP answer'),
+  };
+  return [
+    event.qtype === 1 ? 'A' : event.qtype === 28 ? 'AAAA' : '',
+    event.ips?.length
+      ? _('IP match addresses') + ': ' + event.ips.join(', ')
+      : '',
+    event.rule ? _('IP match rule') + ': ' + event.rule : '',
+    event.resolution_attempted
+      ? _('DNS resolution time') + ': ' + (event.resolve_ms ?? 0) + ' ms'
+      : '',
+    event.match_us !== undefined
+      ? _('IP check time') + ': ' + event.match_us / 1000 + ' ms'
+      : '',
+    event.reason
+      ? _('IP match reason') + ': ' + (reasons[event.reason] || event.reason)
+      : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
 function toListItem(connection: MonitoredConnection): ConnectionListItem {
   const source = getSource(connection);
   const route = getRoute(connection);
@@ -833,6 +892,7 @@ function toListItem(connection: MonitoredConnection): ConnectionListItem {
   return {
     id: connection.id,
     host: getTargetCellParts(connection).primary,
+    dnsDetail: dnsIPMatchDetail(connection),
     sourceName: source.name,
     sourceDetail: source.detail,
     system: source.kind === 'system',
@@ -1524,6 +1584,7 @@ async function refreshDirectDnsHistory() {
       activeConnections.set(id, {
         id,
         dnsEvent: true,
+        dnsIPMatch: event.ipmatch ? event : undefined,
         start: new Date(event.started).toISOString(),
         lastSeenAt: Date.now(),
         upload: event.upload,
@@ -1550,6 +1611,7 @@ async function refreshDirectDnsHistory() {
       closedConnections.set(id, {
         id,
         dnsEvent: true,
+        dnsIPMatch: event.ipmatch ? event : undefined,
         dnsDurationMs: event.durationMs,
         dnsDurationResolutionMs: event.durationResolutionMs,
         start: new Date(event.started).toISOString(),

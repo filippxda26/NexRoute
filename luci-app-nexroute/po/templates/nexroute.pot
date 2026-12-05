@@ -4138,3 +4138,90 @@ msgstr ""
 #: fe-app-nexroute/src/nexroute/tabs/monitoring/initController.ts
 msgid "s"
 msgstr ""
+
+msgid "Direct DNS IP rule checking"
+msgstr ""
+
+msgid "Check real DNS answers against IP-CIDR rules and supported Direct IP rule sets before forwarding the query to sing-box. Requires the separately installed nexroute-direct-dns-ipmatch component. Unsupported rules are handled by the core."
+msgstr ""
+
+msgid "IP matcher available; apply settings to activate."
+msgstr ""
+
+msgid "IP matcher not installed; normal Direct DNS remains available."
+msgstr ""
+
+msgid "Native Direct DNS relay is not installed."
+msgstr ""
+
+msgid "Could not check IP matcher availability."
+msgstr ""
+
+msgid "IP match fallback to sing-box"
+msgstr ""
+
+msgid "IP match error"
+msgstr ""
+
+msgid "IP match checking"
+msgstr ""
+
+msgid "IP match addresses"
+msgstr ""
+
+msgid "IP match rule"
+msgstr ""
+
+msgid "IP match reason"
+msgstr ""
+
+msgid "DNS resolution time"
+msgstr ""
+
+msgid "IP check time"
+msgstr ""
+
+msgid "All addresses match Direct"
+msgstr ""
+
+msgid "No matching IP rule"
+msgstr ""
+
+msgid "Unsupported or unavailable rule"
+msgstr ""
+
+msgid "Higher priority section matched"
+msgstr ""
+
+msgid "Explicit DNS rule matched"
+msgstr ""
+
+msgid "Reserved or static DNS record"
+msgstr ""
+
+msgid "Local DNS zone"
+msgstr ""
+
+msgid "No eligible IP rule"
+msgstr ""
+
+msgid "Unsupported DNS response"
+msgstr ""
+
+msgid "Unsupported DNS question"
+msgstr ""
+
+msgid "Mixed Direct sections"
+msgstr ""
+
+msgid "Rule set generation changed"
+msgstr ""
+
+msgid "IP matcher unavailable"
+msgstr ""
+
+msgid "Real DNS resolver failed"
+msgstr ""
+
+msgid "FakeIP answer"
+msgstr ""

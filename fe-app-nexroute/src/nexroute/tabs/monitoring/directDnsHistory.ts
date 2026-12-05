@@ -12,6 +12,15 @@ export interface DirectDnsEvent {
   durationResolutionMs?: number;
   upload?: number;
   download?: number;
+  qtype?: number;
+  ipmatch?: boolean;
+  ips?: string[];
+  rule?: string;
+  outcome?: 'checking' | 'direct' | 'fallback' | 'error';
+  reason?: string;
+  resolve_ms?: number;
+  match_us?: number;
+  resolution_attempted?: boolean;
 }
 
 export interface DirectDnsSnapshot {

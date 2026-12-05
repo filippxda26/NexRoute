@@ -605,27 +605,29 @@ func (p *policy) forward(profile relayProfile, network string, src netip.Addr, m
 	}
 	var ipEvent dnsHistoryEvent
 	if p.plan.IPMatch != nil && (qtype(msg) == 1 || qtype(msg) == 28) {
-		ipEvent = p.history.begin(profile, network, src, msg, time.Now())
-		ipEvent.IPMatch = true
+		ipEvent = p.history.begin(profile, network, src, msg, time.Now(), true)
 		req := ipMatchRequest{Probe: true, Profile: profile, Source: src, Query: msg}
 		match := p.ipmatch.check(req)
+		ipEvent.MatchUS = match.MatchUS
 		if match.Probe {
+			ipEvent.ResolutionAttempted = true
 			start := time.Now()
 			real, probeErr := exchangeModeTimeout(network, "127.0.0.1:53", netip.Addr{}, relayMark, msg, false, 1500*time.Millisecond)
 			ipEvent.ResolveMS = time.Since(start).Milliseconds()
 			if probeErr == nil {
 				req.Probe, req.Reply = false, real
 				match = p.ipmatch.check(req)
+				ipEvent.MatchUS += match.MatchUS
 				if match.Direct {
 					ipEvent.Outcome, ipEvent.Rule, ipEvent.Reason = "direct", match.Rule, match.Reason
-					ipEvent.IPs, ipEvent.MatchUS = match.IPs, match.MatchUS
+					ipEvent.IPs = match.IPs
 					p.history.finish(ipEvent, real, nil)
 					return real, nil
 				}
 			} else { match = ipMatchResult{Reason: "resolver_failed"} }
 		}
 		ipEvent.Outcome, ipEvent.Rule, ipEvent.Reason = "fallback", match.Rule, match.Reason
-		ipEvent.IPs, ipEvent.MatchUS = match.IPs, match.MatchUS
+		ipEvent.IPs = match.IPs
 		defer func(){ p.history.finish(ipEvent, response, err) }()
 	}
 	src = src.Unmap()

@@ -101,7 +101,7 @@ jobs:
         env:
           INSTALL_COMMAND: ${{ inputs.install_command }}
           TAG: ${{ github.ref_name }}
-        run: NEXROUTE_ALL_IN_ONE=1 ./build.sh "$TAG" "$PWD/release"
+        run: NEXROUTE_ALL_IN_ONE=1 NEXROUTE_BUILD_IPMATCH=1 ./build.sh "$TAG" "$PWD/release"
 
       - name: Upload the release files
         uses: actions/upload-artifact@v4.6.2

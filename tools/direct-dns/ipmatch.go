@@ -511,13 +511,20 @@ func serveIPMatcher(planPath,socket string)error{
 	defer l.Close()
 	if e=os.Chmod(socket,0600);e!=nil{return e}
 	ctx,cancel:=context.WithCancel(context.Background());defer cancel()
+	executable,_:=os.Executable()
+	initial,_:=os.Stat(executable)
 	go func(){
 		t:=time.NewTicker(coreSetPollInterval);defer t.Stop()
-		for{m.refresh(ctx,filepath.Join(filepath.Dir(planPath),"cache"));select{case<-ctx.Done():return;case<-t.C:}}
+		for{
+			current,_:=os.Stat(executable)
+			if !sameSetFile(initial,current){l.Close();return}
+			m.refresh(ctx,filepath.Join(filepath.Dir(planPath),"cache"))
+			select{case<-ctx.Done():return;case<-t.C:}
+		}
 	}()
 	slots:=make(chan struct{},64)
 	for{
-		c,e:=l.Accept();if e!=nil{return e}
+		c,e:=l.Accept();if errors.Is(e,net.ErrClosed){return nil};if e!=nil{return e}
 		select{case slots<-struct{}{}:default:c.Close();continue}
 		go func(){
 			defer func(){c.Close();<-slots}()
