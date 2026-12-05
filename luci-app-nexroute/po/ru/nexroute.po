@@ -3003,7 +3003,7 @@ msgid "s"
 msgstr "с"
 
 msgid "Resolve DNS through the router system DNS when a domain matches Direct rules or all returned IP addresses match supported IP rules of the section. Unsupported rules and ambiguous answers are handled by sing-box. Compact NexRoute APKs include both DNS components."
-msgstr "Обрабатывает DNS-запросы напрямую, если домен или все полученные IP-адреса соответствуют правилам Direct. В остальных случаях запросы передаются в sing-box."
+msgstr "Возвращает реальные IP-адреса доменов в обход sing-box, если домен или все полученные адреса соответствуют правилам Direct. В остальных случаях запрос обрабатывает sing-box."
 
 msgid "IP matcher available; apply settings to activate."
 msgstr "Компонент IP-проверки доступен; примените настройки для активации."
