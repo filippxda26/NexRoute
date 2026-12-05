@@ -388,6 +388,7 @@ it('defaults to Google and keeps extended quality diagnostics opt-in', () => {
 
 it('reloads IPMatch from UCI and preserves both explicit switch states', async () => {
   const { section, sid } = buildSection('direct');
+  section.cfgsections = () => [sid];
   const option = section.children.find(
     (child) => child.option === 'direct_dns_ipmatch',
   );
