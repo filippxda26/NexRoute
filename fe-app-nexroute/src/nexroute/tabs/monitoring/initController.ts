@@ -76,6 +76,7 @@ interface ClashConnectionsPayload {
 interface MonitoredConnection extends ClashConnection {
   id: string;
   dnsEvent?: boolean;
+  nativeDirect?: 'ipv4' | 'ipv6';
   dnsIPMatch?: DirectDnsEvent;
   dnsDurationMs?: number;
   dnsDurationResolutionMs?: number;
@@ -576,6 +577,10 @@ function isMonitoringPaused() {
   return monitoringPaused || selectionHeld;
 }
 
+function isClashConnection(connection: MonitoredConnection): boolean {
+  return !connection.dnsEvent && !connection.nativeDirect;
+}
+
 function applyConnectionsPayload(payload: ClashConnectionsPayload) {
   if (isMonitoringPaused()) {
     pendingConnectionsPayload = payload;
@@ -605,7 +610,7 @@ function applyConnectionsPayload(payload: ClashConnectionsPayload) {
   });
 
   Array.from(activeConnections.entries()).forEach(([id, connection]) => {
-    if (!connection.dnsEvent && !incomingIds.has(id)) {
+    if (isClashConnection(connection) && !incomingIds.has(id)) {
       activeConnections.delete(id);
       moveConnectionToClosed(connection, now);
     }
@@ -816,7 +821,7 @@ function renderControls() {
       ? _('Close the connections that match the filters')
       : _('Close all connections');
     closeAllButton.disabled =
-      closingAll || !filteredActive.some((row) => !row.dnsEvent);
+      closingAll || !filteredActive.some(isClashConnection);
   }
 
   if (autoRefreshInput) {
@@ -894,15 +899,15 @@ function toListItem(connection: MonitoredConnection): ConnectionListItem {
     network: getNetwork(connection),
     time: formatConnectionDuration(connection),
     download:
-      connection.dnsEvent && connection.download === undefined
+      (connection.dnsEvent || connection.nativeDirect) && connection.download === undefined
         ? '—'
         : formatBytes(connection.download),
     upload:
-      connection.dnsEvent && connection.upload === undefined
+      (connection.dnsEvent || connection.nativeDirect) && connection.upload === undefined
         ? '—'
         : formatBytes(connection.upload),
     closing: closingConnectionIds.has(connection.id),
-    nonClosable: connection.dnsEvent,
+    nonClosable: !isClashConnection(connection),
   };
 }
 
@@ -933,7 +938,8 @@ function renderConnections(options: { force?: boolean } = {}) {
   const sort = getShownSort();
   const recentDns = closable ? getRecentDns() : [];
   const dnsVisible =
-    recentDns.length > 0 || getVisibleConnections().some((row) => row.dnsEvent);
+    recentDns.length > 0 ||
+    getVisibleConnections().some((row) => !isClashConnection(row));
 
   if (loading && !dnsVisible) {
     container.replaceChildren(
@@ -958,7 +964,7 @@ function renderConnections(options: { force?: boolean } = {}) {
   }
 
   const visibleConnections = getVisibleConnections().filter(
-    (row) => !failed || row.dnsEvent,
+    (row) => !failed || !isClashConnection(row),
   );
 
   const primary =
@@ -1087,7 +1093,8 @@ async function closeConnection(connectionId: string) {
   if (
     !connectionId ||
     closingConnectionIds.has(connectionId) ||
-    activeConnections.get(connectionId)?.dnsEvent
+    !activeConnections.has(connectionId) ||
+    !isClashConnection(activeConnections.get(connectionId)!)
   ) {
     return;
   }
@@ -1125,7 +1132,7 @@ async function closeConnection(connectionId: string) {
 async function closeAllConnections() {
   if (
     closingAll ||
-    !Array.from(activeConnections.values()).some((row) => !row.dnsEvent)
+    !Array.from(activeConnections.values()).some(isClashConnection)
   ) {
     return;
   }
@@ -1148,7 +1155,7 @@ async function closeAllConnections() {
 
     const now = Date.now();
     activeConnections.forEach((connection, id) => {
-      if (!connection.dnsEvent) {
+      if (isClashConnection(connection)) {
         moveConnectionToClosed(connection, now);
         activeConnections.delete(id);
       }
@@ -1167,7 +1174,7 @@ async function closeAllConnections() {
 
 async function closeMatchingConnections() {
   const ids = filterConnections(activeConnections)
-    .filter((row) => !row.dnsEvent)
+    .filter(isClashConnection)
     .map(({ id }) => id);
   if (ids.length === 0) {
     return;
@@ -1527,9 +1534,49 @@ let dnsRefreshPending = false;
 const DNS_REFRESH_MS = 5000;
 const DNS_ACTIVE_REFRESH_MS = 1000;
 
+// Conntrack rows have their own lifecycle and must never be closed via Clash.
+function applyNativeDirectSnapshot(snapshot?: DirectDnsSnapshot['nativeDirect']) {
+  const now = Date.now();
+  for (const family of ['ipv4', 'ipv6'] as const) {
+    const flows = snapshot?.[family];
+    const valid = Array.isArray(flows);
+    const seen = new Set<string>();
+    if (valid) {
+      for (const flow of flows) {
+        const id = '@native-direct:' + family + ':' + flow.id;
+        seen.add(id);
+        const old = activeConnections.get(id);
+        closedConnections.delete(id);
+        activeConnections.set(id, {
+          id,
+          nativeDirect: family,
+          chains: [DIRECT_ROUTE_TAG],
+          start: old?.start || new Date(now).toISOString(),
+          lastSeenAt: now,
+          metadata: {
+            sourceIP: flow.sourceIP,
+            destinationIP: flow.destinationIP,
+            sourcePort: flow.sourcePort,
+            destinationPort: flow.destinationPort,
+            network: flow.network,
+          },
+          upload: flow.upload,
+          download: flow.download,
+        });
+      }
+    }
+    activeConnections.forEach((row, id) => {
+      if (row.nativeDirect !== family || seen.has(id)) return;
+      activeConnections.delete(id);
+      // A failed/unsupported snapshot does not prove that a flow ended.
+      if (valid) moveConnectionToClosed(row, now);
+    });
+  }
+}
+
 function clearActiveDnsRows() {
   activeConnections.forEach((connection, id) => {
-    if (connection.dnsEvent) activeConnections.delete(id);
+    if (!isClashConnection(connection)) activeConnections.delete(id);
   });
   renderControls();
   renderConnections();
@@ -1567,6 +1614,7 @@ async function refreshDirectDnsHistory() {
       clearActiveDnsRows();
       return;
     }
+    applyNativeDirectSnapshot(result.data?.nativeDirect);
     const pending = new Set<string>();
     for (const event of directDnsActiveEvents(result.data)) {
       const id = '@direct-dns:' + event.id;

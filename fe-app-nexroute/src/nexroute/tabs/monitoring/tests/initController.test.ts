@@ -817,3 +817,39 @@ describe('Native Direct DNS active monitoring', () => {
     expect(hosts()).toEqual(['example.ru']);
   });
 });
+
+
+describe('Native Direct transport monitoring', () => {
+  it('keeps native flows separate from Clash, excludes close actions, and records observed closure', async () => {
+    answerWith(connection('proxy', { chains: ['proxy'] }));
+    const flow = {
+      id: '42',
+      sourceIP: '192.168.1.101',
+      destinationIP: '85.175.96.254',
+      sourcePort: '54321',
+      destinationPort: '443',
+      network: 'tcp',
+      upload: 100,
+      download: 200,
+    };
+    mocks.directDnsHistory.mockResolvedValue({
+      success: true,
+      data: { nativeDirect: { ipv4: [flow], ipv6: [] } },
+    });
+    await openMonitoring();
+    choose('monitoring-route-filter', 'direct-out');
+    expect(hosts()).toEqual(['85.175.96.254']);
+    expect(activeCount()).toBe('1');
+    expect(byId('monitoring-close-all').disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(hosts()).toEqual(['85.175.96.254']);
+    mocks.directDnsHistory.mockResolvedValue({
+      success: true,
+      data: { nativeDirect: { ipv4: [], ipv6: [] } },
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(activeCount()).toBe('0');
+    showTab('monitoring-tab-closed');
+    expect(hosts()).toEqual(['85.175.96.254']);
+  });
+});

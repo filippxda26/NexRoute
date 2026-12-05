@@ -224,6 +224,10 @@ t.test("section rules keep configuration order and reach only the traffic their 
     let lines = script_lines({ settings: {}, section: priority_sections() });
     let local = "ip daddr != @localv4 ";
     has(lines, "add set inet NexRouteTable nexroute_rule_bypass_first_subnets { type ipv4_addr; flags interval; auto-merge; }");
+    before(lines, T + "priority_rules iifname @nexroute_interfaces ip saddr @nexroute_rule_bypass_first_fully_sources " + local +
+        "ip daddr != 198.18.0.0/16 ct state { new, established, related } ct mark set ct mark | 0x40000000",
+        T + "priority_rules iifname @nexroute_interfaces ip saddr @nexroute_rule_bypass_first_fully_sources " + local +
+        "ip daddr != 198.18.0.0/16 counter accept", "observe bypass without altering its verdict");
     has(lines, T + "priority_rules iifname @nexroute_interfaces ip saddr @nexroute_rule_bypass_first_fully_sources " + local + "ip daddr != 198.18.0.0/16 counter accept",
         "a fully routed bypass takes real addresses");
     has(lines, T + "priority_rules iifname @nexroute_interfaces ip6 saddr @nexroute_rule_bypass_first_fully_sources6 ip6 daddr != @localv6 ip6 daddr != 2001:2::/112 counter accept");

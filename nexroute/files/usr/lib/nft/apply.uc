@@ -267,17 +267,26 @@ function section_rule(m, family, match_args, match_source, mark) {
     return args;
 }
 
+// Observe an explicit bypass in a separate non-terminal rule. Untracked packets
+// still reach the original verdict. No packet mark or routing policy is changed.
+function add_section_priority_rule(chain, m, args) {
+    if (m.action == "bypass")
+        add_rule(chain, [ ...slice(args, 0, length(args) - 2), "ct", "state", "{ new, established, related }",
+            "ct", "mark", "set", "ct", "mark", "|", constants.NFT_DIRECT_CT_MARK ]);
+    add_rule(chain, args);
+}
+
 function add_section_rule_pair(m, match4, match6) {
     if (!m.sources.selected || length(m.sources.ips) > 0)
         for (let family in [ 4, 6 ])
-            add_rule("priority_rules", [ "iifname", "@" + INTERFACES, ...section_rule(m, family, family == 6 ? match6 : match4, true, FAKEIP_MARK) ]);
+            add_section_priority_rule("priority_rules", m, [ "iifname", "@" + INTERFACES, ...section_rule(m, family, family == 6 ? match6 : match4, true, FAKEIP_MARK) ]);
     if (length(m.sources.macs) > 0)
         for (let family in [ 4, 6 ])
-            add_rule("priority_rules", [ "iifname", "@" + INTERFACES, "ether", "saddr",
+            add_section_priority_rule("priority_rules", m, [ "iifname", "@" + INTERFACES, "ether", "saddr",
                 "{ " + join(", ", m.sources.macs) + " }", ...section_rule(m, family, family == 6 ? match6 : match4, false, FAKEIP_MARK) ]);
     if (!m.sources.selected || m.sources.system)
         for (let family in [ 4, 6 ])
-            add_rule("priority_output_rules", section_rule(m, family, family == 6 ? match6 : match4, false, ROUTER_MARK));
+            add_section_priority_rule("priority_output_rules", m, section_rule(m, family, family == 6 ? match6 : match4, false, ROUTER_MARK));
 }
 
 function add_fully_routed_rules(m) {
@@ -289,19 +298,19 @@ function add_fully_routed_rules(m) {
     if (m.needs_fully_source_sets)
         for (let family in [ 4, 6 ])
             for (let proto in protocols)
-                add_rule("priority_rules", [ "iifname", "@" + INTERFACES, family == 6 ? "ip6" : "ip", "saddr",
+                add_section_priority_rule("priority_rules", m, [ "iifname", "@" + INTERFACES, family == 6 ? "ip6" : "ip", "saddr",
                     "@" + (family == 6 ? m.sets.fully_sources6 : m.sets.fully_sources), ...section_rule(m, family, transport(proto), false, FAKEIP_MARK) ]);
 
     if (length(m.fully.macs) > 0)
         for (let family in [ 4, 6 ])
             for (let proto in protocols)
-                add_rule("priority_rules", [ "iifname", "@" + INTERFACES, "ether", "saddr",
+                add_section_priority_rule("priority_rules", m, [ "iifname", "@" + INTERFACES, "ether", "saddr",
                     "{ " + join(", ", m.fully.macs) + " }", ...section_rule(m, family, transport(proto), false, FAKEIP_MARK) ]);
 
     if (m.fully.system)
         for (let family in [ 4, 6 ])
             for (let proto in protocols)
-                add_rule("priority_output_rules", section_rule(m, family, transport(proto), false, ROUTER_MARK));
+                add_section_priority_rule("priority_output_rules", m, section_rule(m, family, transport(proto), false, ROUTER_MARK));
 }
 
 function add_section_rules(m) {
