@@ -2985,7 +2985,7 @@ msgid "With connection quality logs enabled, also compare Google, Cloudflare, Ap
 msgstr "При включённом журнале качества дополнительно сравнивать Google, Cloudflare, Apple и Яндекс и проверять маршруты IPv6"
 
 msgid "Native Direct DNS"
-msgstr "DNS IP в обход sing-box"
+msgstr "DNS IP и соединения в обход sing-box"
 
 msgid "Direct (system DNS)"
 msgstr "Direct (системный DNS)"
@@ -3002,8 +3002,8 @@ msgstr "мс"
 msgid "s"
 msgstr "с"
 
-msgid "Resolve DNS through the router system DNS when a domain matches Direct rules or all returned IP addresses match supported IP rules of the section. Unsupported rules and ambiguous answers are handled by sing-box. Compact NexRoute APKs include both DNS components."
-msgstr "Возвращает реальные IP-адреса доменов в обход sing-box, если домен или все полученные адреса соответствуют правилам Direct. В остальных случаях запрос обрабатывает sing-box."
+msgid "Resolve matching domains through system DNS and bypass sing-box for subsequent TCP/UDP connections to verified addresses. Temporary address rules are scoped to the client and DNS lifetime. Shared IP addresses cannot always distinguish domains; unsupported or detected conflicting answers fall back to sing-box."
+msgstr "Разрешает подходящие домены через системный DNS и направляет последующие TCP/UDP-соединения с проверенными IP-адресами в обход sing-box. Временные IP-правила привязаны к устройству и сроку действия DNS-ответа. Общие IP-адреса не всегда позволяют различить домены; неподдерживаемые и обнаруженные конфликтующие ответы обрабатывает sing-box."
 
 msgid "IP matcher available; apply settings to activate."
 msgstr "Компонент IP-проверки доступен; примените настройки для активации."
@@ -3085,3 +3085,9 @@ msgstr "Получен FakeIP"
 
 msgid "IP matcher and relay versions are incompatible."
 msgstr "Версии компонента IP-проверки и ретранслятора несовместимы."
+
+msgid "Direct (native)"
+msgstr "Напрямую (nftables)"
+
+msgid "Native transport bypass unavailable"
+msgstr "Полный обход соединения недоступен"

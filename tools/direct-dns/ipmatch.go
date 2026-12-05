@@ -22,7 +22,7 @@ import (
 )
 
 const ipmatchBinary = "/usr/bin/nexroute-direct-dns-ipmatch"
-const ipmatchProtocol = 2
+const ipmatchProtocol = 3
 func printlnProtocolVersion(){fmt.Println(ipmatchProtocol)}
 const maxIPMatchMessage = 256 << 10
 const maxIPPrefixes = 500000
@@ -498,9 +498,9 @@ func ipReadName(b []byte,start int,compression bool)(string,int,error){
 	}
 	return "",0,errors.New("invalid DNS name")
 }
-// Accept only uncomplicated answers to the original IN A/AAAA question.
-// CNAME, DNSSEC, truncation, negative answers and unusual additional sections
-// are deliberately delegated intact to the core.
+// Accept A/AAAA and a single unambiguous CNAME chain from the original
+// question. Unsupported records, unrelated owners, loops, DNSSEC,
+// truncation and unusual sections stay in the core.
 func ipAnswerIPs(query,reply []byte)([]netip.Addr,error){
 	bad:=errors.New("invalid or unsupported DNS reply")
 	if len(query)<12||len(reply)<12||len(query)>65535||len(reply)>65535{return nil,bad}
@@ -515,20 +515,36 @@ func ipAnswerIPs(query,reply []byte)([]netip.Addr,error){
 	off+=4
 	count:=int(ipU16(reply,6))
 	if count==0||count>128||ipU16(reply,8)!=0{return nil,bad}
-	ips:=make([]netip.Addr,0,count)
+	aliases:=map[string]string{}
+	addresses:=map[string][]netip.Addr{}
 	for i:=0;i<count;i++{
 		owner,next,e:=ipReadName(reply,off,true)
-		if e!=nil||owner!=name||next+10>len(reply){return nil,bad}
+		if e!=nil||owner==""||next+10>len(reply){return nil,bad}
 		rtype,class,n:=ipU16(reply,next),ipU16(reply,next+2),int(ipU16(reply,next+8))
 		off=next+10
-		if rtype!=typ||class!=1||off+n>len(reply){return nil,bad}
-		var a netip.Addr
-		if typ==1&&n==4{a=netip.AddrFrom4([4]byte(reply[off:off+n]))}else if typ==28&&n==16{a=netip.AddrFrom16([16]byte(reply[off:off+n]))}else{return nil,bad}
-		if a.Is4In6(){return nil,bad}
-		ips=append(ips,a);off+=n
+		if class!=1||off+n>len(reply){return nil,bad}
+		if rtype==5{
+			target,after,e:=ipReadName(reply,off,true)
+			if e!=nil||target==""||after!=off+n||aliases[owner]!=""||len(addresses[owner])>0{return nil,bad}
+			aliases[owner]=target
+		}else{
+			if rtype!=typ||aliases[owner]!=""{return nil,bad}
+			var a netip.Addr
+			if typ==1&&n==4{a=netip.AddrFrom4([4]byte(reply[off:off+n]))}else if typ==28&&n==16{a=netip.AddrFrom16([16]byte(reply[off:off+n]))}else{return nil,bad}
+			if a.Is4In6(){return nil,bad}
+			addresses[owner]=append(addresses[owner],a)
+		}
+		off+=n
 	}
 	if !ipValidTail(reply,off){return nil,bad}
-	return ips,nil
+	seen:=map[string]bool{}
+	for aliases[name]!=""{
+		if seen[name]||len(seen)>=16{return nil,bad}
+		seen[name]=true
+		name=aliases[name]
+	}
+	if len(seen)!=len(aliases)||len(addresses)!=1||len(addresses[name])==0{return nil,bad}
+	return addresses[name],nil
 }
 func ipValidTail(b []byte,off int)bool{
 	switch ipU16(b,10){

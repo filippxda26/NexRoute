@@ -818,7 +818,6 @@ describe('Native Direct DNS active monitoring', () => {
   });
 });
 
-
 describe('Native Direct transport monitoring', () => {
   it('keeps native flows separate from Clash, excludes close actions, and records observed closure', async () => {
     answerWith(connection('proxy', { chains: ['proxy'] }));

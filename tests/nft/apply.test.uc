@@ -587,4 +587,13 @@ t.test("domain-only full Direct gets client-scoped timeout sets at section prior
     lacks(off, "nexroute_rule_domains_dns4");
 });
 
+t.test("unclassified real-IP traffic is observable after FakeIP classification", () => {
+    let lines = script_lines({});
+    let mark = "ct direction original meta l4proto { tcp, udp } meta mark & 0x14000000 == 0 ct mark & 0x14000000 == 0 ct state { new, established, related } ct mark set ct mark | 0x40000000";
+    has(lines, T + "mangle iifname @nexroute_interfaces " + mark);
+    has(lines, T + "mangle_output " + mark);
+    before(lines, T + "mangle iifname @nexroute_interfaces ip daddr 198.18.0.0/16 meta l4proto tcp meta mark set 0x04000000 counter",
+        T + "mangle iifname @nexroute_interfaces " + mark, "do not classify FakeIP capture as native Direct");
+});
+
 t.done();

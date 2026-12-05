@@ -22,6 +22,7 @@ import (
 const transportGate = "inet NexRouteTable direct_transport_active"
 const nativeLeaseLimit = 4096
 const nativeTTLMax = 300
+const nativeLeaseMargin = 4*time.Second
 
 var nativeSectionName = regexp.MustCompile("^[A-Za-z0-9_]{1,64}$")
 
@@ -108,7 +109,7 @@ func (n *nativeBypass) refreshLocked() bool {
 	if changed {
 		n.generation++
 		n.leases = map[string]nativeLease{}
-		n.conflicts = map[string]time.Time{}
+		// Previously observed real DNS answers may remain in client caches.
 		if err := n.script(n.clearScript()+"add element "+transportGate+" { tcp timeout 15s, udp timeout 15s }\n"); err != nil {
 			n.disableLocked(err); return false
 		}
@@ -210,7 +211,7 @@ func nativeAnswer(query,reply []byte)([]netip.Addr,time.Duration,[]int,error){
 	_,off,err:=ipReadName(reply,12,true)
 	if err!=nil{return nil,0,nil,err}
 	off+=4
-	ttl:=uint32(nativeTTLMax)
+	ttl:=^uint32(0)
 	var offsets []int
 	for i:=0;i<int(ipU16(reply,6));i++{
 		_,next,e:=ipReadName(reply,off,true)
@@ -240,7 +241,8 @@ func (n *nativeBypass) quarantine(scope nativeScope,a netip.Addr,until time.Time
 
 // Rebuild only touched sets in one atomic transaction. This handles
 // re-resolution with shorter TTLs without prolonging previous leases.
-func (n *nativeBypass) commitLocked(touched map[string]bool, now time.Time) bool {
+func (n *nativeBypass) commitLocked(touched map[string]bool) bool {
+	now:=time.Now()
 	var sets []string
 	for set:=range touched{sets=append(sets,set)}
 	sort.Strings(sets)
@@ -250,7 +252,7 @@ func (n *nativeBypass) commitLocked(touched map[string]bool, now time.Time) bool
 		var entries []string
 		for _,l:=range n.leases {
 			if l.set!=set{continue}
-			seconds:=int(l.expires.Sub(now)/time.Second)
+			seconds:=int((l.expires.Sub(now)-nativeLeaseMargin)/time.Second)
 			if seconds>0{entries=append(entries,fmt.Sprintf("%s timeout %ds",l.element,seconds))}
 		}
 		sort.Strings(entries)
@@ -263,26 +265,28 @@ func (n *nativeBypass) commitLocked(touched map[string]bool, now time.Time) bool
 
 func (n *nativeBypass) install(gen uint64,profile relayProfile,src netip.Addr,query,reply []byte,section string)bool{
 	if gen==0 || !n.sections[section] {return false}
+	answerAt:=time.Now()
 	ips,ttl,offsets,err:=nativeAnswer(query,reply)
-	if err!=nil || ttl<3*time.Second{return false}
+	if err!=nil || ttl<nativeLeaseMargin+3*time.Second{return false}
+	if ttl>nativeTTLMax*time.Second{ttl=nativeTTLMax*time.Second}
 	scope:=n.scope(profile,src)
 	domain,ok:=question(query)
 	if !ok||len(scope.aliases())==0{return false}
-	now:=time.Now()
 	n.mu.Lock();defer n.mu.Unlock()
 	if !n.refreshLocked()||gen!=n.generation{return false}
+	now:=time.Now()
 	n.pruneLocked(now)
 	touched:=map[string]bool{}
 	var pending []nativeLease
-	minExpires:=now.Add(ttl)
+	minExpires:=answerAt.Add(ttl)
 	for _,a:=range ips{
 		if !nativePublic(a){return false}
 		for _,client:=range scope.aliases(){
-			if n.conflicts[nativeConflictKey(client,a)].After(now){return false}
+			if n.conflicts[nativeConflictKey(client,a)].After(now)||n.conflicts[client+"|*"].After(now){return false}
 		}
 		set,element:=scope.key(section,a)
 		if set==""{return false}
-		expires:=now.Add(ttl)
+		expires:=answerAt.Add(ttl)
 		for _,old:=range n.leases{
 			if !sameNativeClient(old.scope,scope)||old.address!=a{continue}
 			if old.set!=set || old.element!=element || old.domain!=domain{
@@ -294,22 +298,22 @@ func (n *nativeBypass) install(gen uint64,profile relayProfile,src netip.Addr,qu
 						touched[l.set]=true;delete(n.leases,k)
 					}
 				}
-				n.commitLocked(touched,now)
+				n.commitLocked(touched)
 				return false
 			}
 			if old.expires.Before(expires){expires=old.expires}
 		}
-		if expires.Sub(now)<3*time.Second{return false}
+		if expires.Sub(now)<nativeLeaseMargin+3*time.Second{return false}
 		if expires.Before(minExpires){minExpires=expires}
 		pending=append(pending,nativeLease{set:set,element:element,scope:scope,domain:domain,address:a,expires:expires})
 	}
 	if len(n.leases)+len(pending)>nativeLeaseLimit || len(n.conflicts)>nativeLeaseLimit{return false}
 	for _,l:=range pending{n.leases[l.set+"|"+l.element]=l;touched[l.set]=true}
-	if !n.commitLocked(touched,now){return false}
-	remaining:=int(time.Until(minExpires)/time.Second)-1
+	if !n.commitLocked(touched){return false}
+	remaining:=int((time.Until(minExpires)-nativeLeaseMargin)/time.Second)-1
 	if remaining<1{
 		for _,l:=range pending{delete(n.leases,l.set+"|"+l.element)}
-		n.commitLocked(touched,time.Now())
+		n.commitLocked(touched)
 		return false
 	}
 	for _,offset:=range offsets{
@@ -328,14 +332,41 @@ func (n *nativeBypass) observeFallback(profile relayProfile,src netip.Addr,query
 	if qtype(query)!=1&&qtype(query)!=28{return}
 	scope:=n.scope(profile,src)
 	if len(scope.aliases())==0{return}
-	ips,ttl,_,err:=nativeAnswer(query,reply)
+	answerAt:=time.Now()
+	ips,ttl,offsets,err:=nativeAnswer(query,reply)
 	if err!=nil&&(len(reply)<12||ipU16(reply,6)==0){return}
-	now:=time.Now()
+	// A conflict must last as long as any of the unmodified core records.
+	for _,offset:=range offsets{
+		t:=time.Duration(binary.BigEndian.Uint32(reply[offset:offset+4]))*time.Second
+		if t>ttl{ttl=t}
+	}
 	n.mu.Lock();defer n.mu.Unlock()
 	if !n.refreshLocked(){return}
+	now:=time.Now()
 	n.pruneLocked(now)
 	touched:=map[string]bool{}
-	for _,a:=range ips{if nativePublic(a){n.quarantine(scope,a,now.Add(ttl))}}
+	if err!=nil{
+		// Unknown positive answer: conservatively suspend new leases for
+		// this client. Read bounded record TTLs when possible.
+		ttl=nativeTTLMax*time.Second
+		if _,off,e:=ipReadName(reply,12,true);e==nil&&off+4<=len(reply){
+			off+=4
+			for i:=0;i<int(ipU16(reply,6))&&i<128;i++{
+				_,next,e:=ipReadName(reply,off,true)
+				if e!=nil||next+10>len(reply){break}
+				t:=time.Duration(binary.BigEndian.Uint32(reply[next+4:next+8]))*time.Second
+				if t>ttl{ttl=t}
+				off=next+10+int(ipU16(reply,next+8))
+				if off>len(reply){break}
+			}
+		}
+		for _,client:=range scope.aliases(){
+			key:=client+"|*"
+			until:=answerAt.Add(ttl)
+			if n.conflicts[key].Before(until){n.conflicts[key]=until}
+		}
+	}
+	for _,a:=range ips{if nativePublic(a){n.quarantine(scope,a,answerAt.Add(ttl))}}
 	for k,l:=range n.leases{
 		if !sameNativeClient(l.scope,scope){continue}
 		matches:=err!=nil
@@ -343,11 +374,11 @@ func (n *nativeBypass) observeFallback(profile relayProfile,src netip.Addr,query
 		if !matches{continue}
 		touched[l.set]=true
 		delete(n.leases,k)
-		until:=now.Add(ttl)
-		if err!=nil||l.expires.After(until){until=l.expires}
+		until:=answerAt.Add(ttl)
+		if l.expires.After(until){until=l.expires}
 		n.quarantine(l.scope,l.address,until)
 		n.quarantine(scope,l.address,until)
 	}
 	if len(n.conflicts)>nativeLeaseLimit{n.disableLocked(fmt.Errorf("too many conflicting addresses"));return}
-	n.commitLocked(touched,now)
+	n.commitLocked(touched)
 }

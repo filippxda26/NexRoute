@@ -29,8 +29,8 @@ function availability() {
     let installed = executable(IPMATCH);
     let relay = executable(BIN);
     let compatible = installed && relay &&
-        trim(exec.output([ IPMATCH, "--protocol-version" ]) ?? "") == "2" &&
-        trim(exec.output([ BIN, "integrated", "ipmatch-version" ]) ?? "") == "2";
+        trim(exec.output([ IPMATCH, "--protocol-version" ]) ?? "") == "3" &&
+        trim(exec.output([ BIN, "integrated", "ipmatch-version" ]) ?? "") == "3";
     return { installed, relay, compatible };
 }
 
@@ -45,7 +45,7 @@ function candidate(rule) {
 }
 
 function has_ip_candidate(plan) {
-    if (plan?.Version != 2)
+    if (plan?.Version != 3)
         return false;
     for (let section in plan.Sections ?? [])
         if (section.Action == "direct" && section.Enabled == true)

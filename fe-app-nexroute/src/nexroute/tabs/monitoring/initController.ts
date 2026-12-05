@@ -368,6 +368,9 @@ function getRoute(connection: MonitoredConnection): ConnectionRoute | null {
   if (connection.dnsEvent) {
     return { tag: DIRECT_ROUTE_TAG, label: _('Direct') };
   }
+  if (connection.nativeDirect) {
+    return { tag: DIRECT_ROUTE_TAG, label: _('Direct (native)') };
+  }
   const chains = Array.isArray(connection.chains) ? connection.chains : [];
   const ruleTag = getRouteTagFromRule(connection.rule);
   const tag =
@@ -862,6 +865,7 @@ function dnsIPMatchDetail(connection: MonitoredConnection): string {
     ipmatch_unavailable: _('IP matcher unavailable'),
     resolver_failed: _('Real DNS resolver failed'),
     fakeip_answer: _('FakeIP answer'),
+    transport_bypass_unavailable: _('Native transport bypass unavailable'),
   };
   return [
     event.qtype === 1 ? 'A' : event.qtype === 28 ? 'AAAA' : '',
@@ -899,11 +903,13 @@ function toListItem(connection: MonitoredConnection): ConnectionListItem {
     network: getNetwork(connection),
     time: formatConnectionDuration(connection),
     download:
-      (connection.dnsEvent || connection.nativeDirect) && connection.download === undefined
+      (connection.dnsEvent || connection.nativeDirect) &&
+      connection.download === undefined
         ? '—'
         : formatBytes(connection.download),
     upload:
-      (connection.dnsEvent || connection.nativeDirect) && connection.upload === undefined
+      (connection.dnsEvent || connection.nativeDirect) &&
+      connection.upload === undefined
         ? '—'
         : formatBytes(connection.upload),
     closing: closingConnectionIds.has(connection.id),
@@ -1090,11 +1096,12 @@ function handleMonitoringValueCopy(event: ClipboardEvent) {
 }
 
 async function closeConnection(connectionId: string) {
+  const active = activeConnections.get(connectionId);
   if (
     !connectionId ||
     closingConnectionIds.has(connectionId) ||
-    !activeConnections.has(connectionId) ||
-    !isClashConnection(activeConnections.get(connectionId)!)
+    !active ||
+    !isClashConnection(active)
   ) {
     return;
   }
@@ -1535,7 +1542,9 @@ const DNS_REFRESH_MS = 5000;
 const DNS_ACTIVE_REFRESH_MS = 1000;
 
 // Conntrack rows have their own lifecycle and must never be closed via Clash.
-function applyNativeDirectSnapshot(snapshot?: DirectDnsSnapshot['nativeDirect']) {
+function applyNativeDirectSnapshot(
+  snapshot?: DirectDnsSnapshot['nativeDirect'],
+) {
   const now = Date.now();
   for (const family of ['ipv4', 'ipv6'] as const) {
     const flows = snapshot?.[family];

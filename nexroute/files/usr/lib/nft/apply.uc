@@ -428,6 +428,13 @@ function build() {
     for (let entry in planned.sections)
         add_section_rules(entry.matchers);
     add_fakeip_output();
+    // Unclassified real-IP traffic also leaves through ordinary kernel routing.
+    // Mark only original TCP/UDP flows that did not receive a capture mark.
+    let unmatched = [ "ct", "direction", "original", "meta", "l4proto", "{ tcp, udp }",
+        "meta", "mark", "&", "0x14000000", "==", "0", "ct", "mark", "&", "0x14000000", "==", "0",
+        "ct", "state", "{ new, established, related }", "ct", "mark", "set", "ct", "mark", "|", constants.NFT_DIRECT_CT_MARK ];
+    add_rule("mangle", [ "iifname", "@" + INTERFACES, ...unmatched ]);
+    add_rule("mangle_output", unmatched);
     add_router_dns(excluded.router, native_dns);
     for (let entry in planned.sections)
         fill_section_sets(entry.section, entry.matchers);

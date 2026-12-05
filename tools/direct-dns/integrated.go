@@ -626,7 +626,7 @@ func (p *policy) forwardWith(profile relayProfile, network string, src netip.Add
 	}()
 	// The explicit full-bypass mode uses the ordered matcher for both domain
 	// and IP hits. Retain the old DNS-only path when no full plan is enabled.
-	if p.native == nil && p.direct(msg, src, profile) {
+	if (p.native == nil || qtype(msg) != 1 && qtype(msg) != 28) && p.direct(msg, src, profile) {
 		event := p.history.begin(profile, network, src, msg, time.Now())
 		response, err = resolve(10*time.Second)
 		p.history.finish(event, response, err)
