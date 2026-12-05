@@ -28490,7 +28490,9 @@ function createSectionContent(section2) {
     let status = _("Could not check IP matcher availability.");
     if (result.success && typeof result.data?.installed === "boolean") {
       if (!result.data.installed) {
-        status = _("IP matcher not installed; normal Direct DNS remains available.");
+        status = _(
+          "IP matcher not installed; normal Direct DNS remains available."
+        );
       } else if (!result.data.relay) {
         status = _("Native Direct DNS relay is not installed.");
       } else if (!result.data.compatible) {
