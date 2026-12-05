@@ -497,13 +497,25 @@ t.test("IPMatch exports ordered sections including IP-only rules without changin
     let old = { service_address: "127.0.0.1", native_direct_rules: [], native_ipmatch: {} };
     t.eq(generator.build(old), baseline);
     t.eq(old.native_ipmatch, {});
-    sections[1].direct_dns_ipmatch = "1";
-    sections[0].direct_dns_ipmatch = "1";
+    sections[1].direct_ipmatch = "1";
+    sections[0].direct_ipmatch = "1";
     fixture.seed({ settings: { ...DNS, static_hosts_text: "192.0.2.1 pinned.example" }, section: sections });
     let on = { service_address: "127.0.0.1", native_direct_rules: [], native_ipmatch: {} };
     let config = generator.build(on);
     t.eq(config, baseline, "the native plan is not a new core policy");
     t.eq(on.native_ipmatch.Version, 2);
+    // Legacy per-section opt-ins remain effective until the UI migrates them.
+    delete sections[1].direct_ipmatch;
+    sections[1].direct_dns_ipmatch = "1";
+    fixture.seed({ settings: { ...DNS, static_hosts_text: "192.0.2.1 pinned.example" }, section: sections });
+    let legacy = { service_address: "127.0.0.1", native_direct_rules: [], native_ipmatch: {} };
+    t.eq(generator.build(legacy), baseline);
+    t.eq(legacy.native_ipmatch, on.native_ipmatch);
+    sections[1].direct_ipmatch = "0";
+    fixture.seed({ settings: { ...DNS, static_hosts_text: "192.0.2.1 pinned.example" }, section: sections });
+    let disabled = { service_address: "127.0.0.1", native_direct_rules: [], native_ipmatch: {} };
+    t.eq(generator.build(disabled), baseline);
+    t.eq(disabled.native_ipmatch, {});
     t.eq(map(on.native_ipmatch.Sections, (s) => s.Enabled), [ false, true, false ]);
     t.eq(map(on.native_ipmatch.Sections, (s) => s.Name), [ "block", "direct", "proxy" ]);
     t.eq(length(on.native_ipmatch.Sections[0].DNS), 0);

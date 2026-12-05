@@ -44,10 +44,11 @@ function native_direct_dns_enabled(section, settings) {
 }
 
 // IPMatch is an explicit per-section opt-in; never inherit a global switch.
-function direct_dns_ipmatch_enabled(section) {
+function direct_ipmatch_enabled(section) {
     return bool_option(section, "enabled", true) &&
         option(section, "action", "") == "direct" &&
-        bool_option(section, "direct_dns_ipmatch", false);
+        bool_option(section, "direct_ipmatch",
+            bool_option(section, "direct_dns_ipmatch", false));
 }
 
 function list_value(section, key) {
@@ -757,7 +758,7 @@ return {
     option,
     device_matchers,
     native_direct_dns_enabled,
-    direct_dns_ipmatch_enabled,
+    direct_ipmatch_enabled,
     excluded_devices,
     load,
     is_connections_action,

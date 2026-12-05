@@ -1971,7 +1971,7 @@ function build(context) {
         add_outbound_for_section(config, section);
     add_service_route_rules(config, sections);
     let ipmatch = type(context.native_ipmatch) == "object" &&
-        length(filter(sections, connections.direct_dns_ipmatch_enabled)) > 0;
+        length(filter(sections, connections.direct_ipmatch_enabled)) > 0;
     if (ipmatch) {
         context.native_ipmatch.Version = 2;
         context.native_ipmatch.LocalDomain = local_resolver_domain();
@@ -1986,7 +1986,7 @@ function build(context) {
         if (ipmatch)
             push(context.native_ipmatch.Sections, {
                 Name: section[".name"], Action: option(section, "action", ""),
-                Enabled: connections.direct_dns_ipmatch_enabled(section),
+                Enabled: connections.direct_ipmatch_enabled(section),
                 DNS: slice(config.dns.rules, start), Route: slice(config.route.rules, route_start)
             });
         if (connections.native_direct_dns_enabled(section, settings))

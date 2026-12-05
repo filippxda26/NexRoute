@@ -1,6 +1,6 @@
 # Optional Direct DNS IP matcher
 
-LuCI exposes one Native Direct DNS switch for Direct actions. It saves both per-section UCI options `direct_dns_native` and `direct_dns_ipmatch` together. Existing configurations with either option enabled load as enabled and are synchronized on save. LuCI checks protocol 2 compatibility. The old experimental global IPMatch setting is ignored, never inherited. The backend retains both keys for compatibility.
+LuCI exposes one Native Direct DNS switch for Direct actions. It saves both per-section UCI options `direct_dns_native` and `direct_ipmatch` together. The former per-section key `direct_dns_ipmatch` is read only when the new key is absent and migrated on save. Existing configurations with either option enabled load as enabled and are synchronized on save. LuCI checks protocol 2 compatibility. Global IPMatch settings are ignored, never inherited. Successful IPMatch requests appear under Direct in monitoring with the transport marker `direct_ipmatch`.
 
 ## Runtime and guarantees
 

@@ -684,6 +684,18 @@ describe('Direct DNS history', () => {
       data: {
         events: [
           {
+            id: 'ipmatch-direct',
+            domain: 'ipmatch.example',
+            source: '192.168.1.101',
+            network: 'udp',
+            system: false,
+            ipmatch: true,
+            outcome: 'direct',
+            qtype: 1,
+            started: now - 20,
+            ended: now,
+          },
+          {
             id: 'relay-1',
             domain: 'ozon.ru',
             source: '192.168.1.101',
@@ -712,9 +724,16 @@ describe('Direct DNS history', () => {
     expect(hosts().sort()).toEqual([
       'No active connections',
       'example.ru',
+      'ipmatch.example',
       'ozon.ru',
     ]);
-    expect(activeCount()).toBe('2');
+    expect(activeCount()).toBe('3');
+    expect(byId('monitoring-connections').textContent).toContain(
+      'dns/udp · direct_ipmatch',
+    );
+    expect(optionTexts('monitoring-route-filter')).not.toContain(
+      'direct_ipmatch',
+    );
     expect(byId('monitoring-tab-active').textContent).toContain(
       'Active + DNS (10 s)',
     );
@@ -723,11 +742,23 @@ describe('Direct DNS history', () => {
       'Recently completed DNS requests (10 seconds)',
     );
     showTab('monitoring-tab-closed');
-    expect(hosts().sort()).toEqual(['example.ru', 'ozon.ru']);
+    expect(hosts().sort()).toEqual([
+      'example.ru',
+      'ipmatch.example',
+      'ozon.ru',
+    ]);
     await vi.advanceTimersByTimeAsync(5000);
-    expect(hosts().sort()).toEqual(['example.ru', 'ozon.ru']);
+    expect(hosts().sort()).toEqual([
+      'example.ru',
+      'ipmatch.example',
+      'ozon.ru',
+    ]);
     choose('monitoring-device-filter', '192.168.1.101');
-    expect(hosts().sort()).toEqual(['example.ru', 'ozon.ru']);
+    expect(hosts().sort()).toEqual([
+      'example.ru',
+      'ipmatch.example',
+      'ozon.ru',
+    ]);
   });
 });
 

@@ -136,8 +136,8 @@ describe('IPMatch history', () => {
     const direct = { ...event, id: 'direct', outcome: 'direct' as const };
     const error = { ...event, id: 'error', outcome: 'error' as const };
     expect(directDnsEvents({ events: [event, direct, error] })).toEqual([
-      { ...direct, id: 'relay:direct', network: 'dns/udp · nexroute-direct-dns' },
-      { ...error, id: 'relay:error', network: 'dns/udp · nexroute-direct-dns' },
+      { ...direct, id: 'relay:direct', network: 'dns/udp · direct_ipmatch' },
+      { ...error, id: 'relay:error', network: 'dns/udp · direct_ipmatch' },
     ]);
     expect(
       directDnsActiveEvents({ active: [{ ...event, ended: 0 }] }),
@@ -146,6 +146,11 @@ describe('IPMatch history', () => {
       directDnsActiveEvents({
         active: [{ ...event, ended: 0, outcome: 'checking' }],
       })[0],
-    ).toMatchObject({ ipmatch: true, outcome: 'checking', qtype: 28 });
+    ).toMatchObject({
+      ipmatch: true,
+      outcome: 'checking',
+      qtype: 28,
+      network: 'dns/udp · direct_ipmatch',
+    });
   });
 });

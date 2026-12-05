@@ -381,19 +381,20 @@ it('defaults to Google and keeps extended quality diagnostics opt-in', () => {
   );
   expect(option('connection_quality_extended').default).toBe('0');
   expect(option('direct_dns_ipmatch')).toBeUndefined();
+  expect(option('direct_ipmatch')).toBeUndefined();
   expect(
     harness.uci.get('nexroute', 'settings', 'connection_quality_extended'),
   ).toBe('0');
 });
 
-it('uses one Direct DNS switch to save both legacy backend options', async () => {
+it('uses one Direct DNS switch and migrates the legacy IPMatch option', async () => {
   const { section, sid } = buildSection('direct');
   section.cfgsections = () => [sid];
   const option = section.children.find(
     (child) => child.option === 'direct_dns_native',
   );
   expect(
-    section.children.find((child) => child.option === 'direct_dns_ipmatch'),
+    section.children.find((child) => child.option === 'direct_ipmatch'),
   ).toBeUndefined();
   expect(option.default).toBe('0');
   expect(option.rmempty).toBe(false);
@@ -410,13 +411,15 @@ it('uses one Direct DNS switch to save both legacy backend options', async () =>
   expect(option.cfgvalue(sid)).toBe('1');
   await option.parse(sid);
   expect(harness.uci.get('nexroute', sid, 'direct_dns_native')).toBe('1');
+  expect(harness.uci.get('nexroute', sid, 'direct_ipmatch')).toBe('1');
+  expect(harness.uci.get('nexroute', sid, 'direct_dns_ipmatch')).toBeNull();
 
   for (const value of ['0', '1', '0']) {
     option.formvalue = () => value;
     await option.parse(sid);
     delete option.formvalue;
     expect(harness.uci.get('nexroute', sid, 'direct_dns_native')).toBe(value);
-    expect(harness.uci.get('nexroute', sid, 'direct_dns_ipmatch')).toBe(value);
+    expect(harness.uci.get('nexroute', sid, 'direct_ipmatch')).toBe(value);
 
     await section.load();
     expect(option.cfgvalue(sid)).toBe(value);
@@ -429,7 +432,7 @@ it('uses one Direct DNS switch to save both legacy backend options', async () =>
   await section.load();
   expect(option.cfgvalue(sid)).toBe('1');
   await option.parse(sid);
-  expect(harness.uci.get('nexroute', sid, 'direct_dns_ipmatch')).toBe('1');
+  expect(harness.uci.get('nexroute', sid, 'direct_ipmatch')).toBe('1');
 
   harness.uci.set('nexroute', sid, 'action', 'bypass');
   await section.load();

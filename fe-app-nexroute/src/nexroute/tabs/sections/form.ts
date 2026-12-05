@@ -208,10 +208,13 @@ export function createSectionContent(section: CBISection) {
   o.forcewrite = true;
   o.write = function (sectionId: string, value: unknown) {
     const enabled = value === '1' ? '1' : '0';
-    for (const key of ['direct_dns_native', 'direct_dns_ipmatch']) {
+    for (const key of ['direct_dns_native', 'direct_ipmatch']) {
       if (uci.get(NEXROUTE_UCI_PACKAGE, sectionId, key) !== enabled) {
         uci.set(NEXROUTE_UCI_PACKAGE, sectionId, key, enabled);
       }
+    }
+    if (uci.get(NEXROUTE_UCI_PACKAGE, sectionId, 'direct_dns_ipmatch') != null) {
+      uci.unset(NEXROUTE_UCI_PACKAGE, sectionId, 'direct_dns_ipmatch');
     }
   };
   o.load = async function (sectionId: string) {
@@ -249,11 +252,9 @@ export function createSectionContent(section: CBISection) {
       !configured || configured === 'inherit'
         ? uci.get(NEXROUTE_UCI_PACKAGE, 'settings', 'direct_dns_native')
         : configured;
-    const ipmatch = uci.get(
-      NEXROUTE_UCI_PACKAGE,
-      sectionId,
-      'direct_dns_ipmatch',
-    );
+    const ipmatch =
+      uci.get(NEXROUTE_UCI_PACKAGE, sectionId, 'direct_ipmatch') ??
+      uci.get(NEXROUTE_UCI_PACKAGE, sectionId, 'direct_dns_ipmatch');
     const enabled = [native, ipmatch].some((value) =>
       ['1', 'true', 'yes', 'on'].includes(`${value ?? ''}`),
     );

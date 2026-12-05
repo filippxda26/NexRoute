@@ -218,7 +218,10 @@ export function directDnsEvents(
       .map((event) => ({
         ...event,
         id: 'relay:' + event.id,
-        network: 'dns/' + event.network + ' · nexroute-direct-dns',
+        network:
+          'dns/' +
+          event.network +
+          (event.ipmatch ? ' · direct_ipmatch' : ' · nexroute-direct-dns'),
       })),
     ...coreDnsEvents(logs, snapshot?.coreLogTimezone),
   ].sort((a, b) => a.ended - b.ended);
@@ -246,6 +249,9 @@ export function directDnsActiveEvents(
     .map((event) => ({
       ...event,
       id: 'relay:' + event.id,
-      network: 'dns/' + event.network + ' · nexroute-direct-dns',
+      network:
+        'dns/' +
+        event.network +
+        (event.ipmatch ? ' · direct_ipmatch' : ' · nexroute-direct-dns'),
     }));
 }
