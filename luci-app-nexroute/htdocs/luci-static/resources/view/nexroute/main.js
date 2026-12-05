@@ -1715,6 +1715,7 @@ var NexRoute;
     AvailableMethods2["REPORT"] = "report";
     AvailableMethods2["CLASH_API"] = "clash_api";
     AvailableMethods2["CLASH_SUMMARY"] = "clash_summary";
+    AvailableMethods2["DIRECT_DNS_HISTORY"] = "direct_dns_history";
     AvailableMethods2["ENABLE"] = "enable";
     AvailableMethods2["DISABLE"] = "disable";
     AvailableMethods2["SHOW_CONFIG"] = "show_config";
@@ -15275,6 +15276,103 @@ function render4() {
   );
 }
 
+// src/nexroute/tabs/monitoring/directDnsHistory.ts
+function domainName(value) {
+  return value.toLowerCase().replace(/\.$/, "");
+}
+function coreDnsEvents(lines3) {
+  const events = [];
+  const pending = /* @__PURE__ */ new Map();
+  const sources = /* @__PURE__ */ new Map();
+  for (const line of lines3) {
+    const match = line.match(/sing-box\[(\d+)\]:.*?\[(\d+)\s+[^\]]+\]\s+(.+)$/);
+    if (!match) {
+      continue;
+    }
+    const key = match[1] + ":" + match[2];
+    const message2 = match[3];
+    const time = Date.parse(line.slice(0, 24));
+    if (!Number.isFinite(time)) {
+      continue;
+    }
+    const inbound = message2.match(
+      /^inbound\/direct\[([^\]]+)\]: inbound (?:packet )?connection from (\S+)/
+    );
+    if (inbound) {
+      const endpoint = inbound[2];
+      const source2 = endpoint.startsWith("[") ? endpoint.slice(1, endpoint.indexOf("]")) : endpoint.slice(0, endpoint.lastIndexOf(":"));
+      sources.set(key, {
+        source: source2 || void 0,
+        system: inbound[1] === "system-dns-in"
+      });
+      continue;
+    }
+    const query = message2.match(/^dns: exchange (\S+) IN (\S+)$/);
+    if (query) {
+      pending.set(key, {
+        domain: domainName(query[1]),
+        qtype: query[2],
+        started: time,
+        line,
+        direct: false,
+        ambiguous: pending.has(key)
+      });
+      continue;
+    }
+    const active = pending.get(key);
+    if (!active) {
+      continue;
+    }
+    if (/^dns: match\[/.test(message2)) {
+      active.direct = /=> route\(dnsmasq-server(?:,|\))/.test(message2);
+      continue;
+    }
+    if (/^dns: (?:exchange failed|response rejected)/.test(message2)) {
+      pending.delete(key);
+      continue;
+    }
+    const done = message2.match(
+      /^dns: (?:exchanged|cached|optimistic) (\S+) [A-Z][A-Z0-9]*(?: \d+)?$/
+    );
+    if (!done) {
+      continue;
+    }
+    if (domainName(done[1]) !== active.domain) {
+      active.ambiguous = true;
+      continue;
+    }
+    pending.delete(key);
+    if (!active.direct || active.ambiguous || active.domain === "nexroute-relay-health.invalid") {
+      continue;
+    }
+    const source = sources.get(key);
+    events.push({
+      id: "core:" + active.line + ":" + line,
+      domain: active.domain,
+      source: source?.source,
+      system: source?.system ?? false,
+      network: "dns/" + active.qtype.toLowerCase() + " \xB7 sing-box",
+      started: active.started,
+      ended: Math.max(active.started, time)
+    });
+  }
+  return events;
+}
+function directDnsEvents(snapshot) {
+  const native = Array.isArray(snapshot?.events) ? snapshot.events : [];
+  const logs = Array.isArray(snapshot?.coreLogs) ? snapshot.coreLogs : [];
+  return [
+    ...native.filter(
+      (event) => event && typeof event.id === "string" && typeof event.domain === "string" && event.domain && ["tcp", "udp"].includes(event.network) && Number.isFinite(event.started) && Number.isFinite(event.ended) && event.started <= event.ended && Math.abs(event.started) <= 864e13 && Math.abs(event.ended) <= 864e13
+    ).map((event) => ({
+      ...event,
+      id: "relay:" + event.id,
+      network: "dns/" + event.network + " \xB7 nexroute-direct-dns"
+    })),
+    ...coreDnsEvents(logs)
+  ].sort((a, b) => a.ended - b.ended);
+}
+
 // src/nexroute/tabs/monitoring/valueCopy.ts
 function compactMonitoringText(value) {
   return value.replace(/\u2026/g, "").trim().replace(/\s+/g, "");
@@ -15861,6 +15959,9 @@ function getTargetCellParts(connection) {
   };
 }
 function getRoute(connection) {
+  if (connection.dnsEvent) {
+    return { tag: DIRECT_ROUTE_TAG, label: _("Direct") };
+  }
   const chains = Array.isArray(connection.chains) ? connection.chains : [];
   const ruleTag = getRouteTagFromRule(connection.rule);
   const tag = [...chains].reverse().map(getKnownRouteTag).find(Boolean) || getKnownRouteTag(ruleTag) || ruleTag;
@@ -15925,7 +16026,8 @@ function getSearchValues(connection) {
 }
 function getDestinationIpFamily(connection) {
   const metadata = connection.metadata;
-  for (const address of [metadata?.destinationIP, metadata?.host]) {
+  const addresses = connection.dnsEvent ? [metadata?.sourceIP] : [metadata?.destinationIP, metadata?.host];
+  for (const address of addresses) {
     const ip = normalizeString(address);
     if (isIPv4(ip)) {
       return "v4";
@@ -15938,6 +16040,9 @@ function getDestinationIpFamily(connection) {
 }
 function matchesConnectionFilters(connection, normalizedSearch) {
   if (selectedDeviceFilter !== ALL_FILTER_VALUE && getSource(connection).key !== selectedDeviceFilter) {
+    return false;
+  }
+  if (selectedRouteFilter === DIRECT_ROUTE_TAG && !connection.dnsEvent) {
     return false;
   }
   if (selectedRouteFilter !== ALL_FILTER_VALUE && getRouteFilterTag(getRoute(connection)?.tag) !== selectedRouteFilter) {
@@ -16175,8 +16280,8 @@ function toListItem(connection) {
     direct: route?.tag === DIRECT_ROUTE_TAG,
     network: getNetwork(connection),
     time: formatConnectionDuration(connection),
-    download: formatBytes2(connection.download),
-    upload: formatBytes2(connection.upload),
+    download: connection.dnsEvent && connection.download === void 0 ? "\u2014" : formatBytes2(connection.download),
+    upload: connection.dnsEvent && connection.upload === void 0 ? "\u2014" : formatBytes2(connection.upload),
     closing: closingConnectionIds.has(connection.id)
   };
 }
@@ -16198,7 +16303,8 @@ function renderConnections(options = {}) {
   }
   const closable = activeTab === "active";
   const sort = getShownSort();
-  if (loading) {
+  const dnsVisible = getVisibleConnections().some((row2) => row2.dnsEvent);
+  if (loading && !dnsVisible) {
     container.replaceChildren(
       renderConnectionListState(_("Loading connections..."), {
         closable,
@@ -16208,7 +16314,7 @@ function renderConnections(options = {}) {
     );
     return;
   }
-  if (failed) {
+  if (failed && !dnsVisible) {
     container.replaceChildren(
       renderConnectionListState(_("Connections are unavailable"), {
         closable,
@@ -16218,7 +16324,9 @@ function renderConnections(options = {}) {
     );
     return;
   }
-  const visibleConnections = getVisibleConnections();
+  const visibleConnections = getVisibleConnections().filter(
+    (row2) => !failed || row2.dnsEvent
+  );
   if (visibleConnections.length === 0) {
     container.replaceChildren(
       renderConnectionListState(
@@ -16660,6 +16768,54 @@ function resetMonitoringState() {
     searchInput.value = "";
   }
 }
+var lastDnsRefresh = 0;
+var dnsRefreshPending = false;
+var DNS_REFRESH_MS = 5e3;
+async function refreshDirectDnsHistory() {
+  if (!monitoringMounted || dnsRefreshPending || isMonitoringPaused() || !isDocumentVisible() || Date.now() - lastDnsRefresh < DNS_REFRESH_MS) {
+    return;
+  }
+  lastDnsRefresh = Date.now();
+  dnsRefreshPending = true;
+  const mountId = monitoringMountId;
+  try {
+    const result = await callBaseMethod(
+      NexRoute.AvailableMethods.DIRECT_DNS_HISTORY,
+      [],
+      "/usr/bin/nexroute",
+      { timeout: 5e3 }
+    );
+    if (!result.success || !monitoringMounted || mountId !== monitoringMountId || isMonitoringPaused()) {
+      return;
+    }
+    for (const event of directDnsEvents(result.data)) {
+      const id = "@direct-dns:" + event.id;
+      if (closedConnections.has(id)) {
+        continue;
+      }
+      closedConnections.set(id, {
+        id,
+        dnsEvent: true,
+        start: new Date(event.started).toISOString(),
+        closedAt: event.ended,
+        lastSeenAt: Date.now(),
+        upload: event.upload,
+        download: event.download,
+        metadata: {
+          host: event.domain,
+          sourceIP: event.source,
+          network: event.network,
+          type: event.system ? "dns/system-in" : "dns/client"
+        }
+      });
+    }
+    trimClosedConnections();
+    renderControls();
+    renderConnections();
+  } finally {
+    dnsRefreshPending = false;
+  }
+}
 function onPageMount3() {
   onPageUnmount3();
   monitoringMounted = true;
@@ -16670,6 +16826,8 @@ function onPageMount3() {
   renderControls();
   renderConnections();
   startConnectionsUpdates();
+  lastDnsRefresh = Date.now() - DNS_REFRESH_MS;
+  void refreshDirectDnsHistory();
   void loadLocalDeviceNames();
   void loadRouteDisplayNames();
   document.addEventListener("selectionchange", holdForSelection);
@@ -16678,6 +16836,7 @@ function onPageMount3() {
     if (isMonitoringPaused() || !isDocumentVisible()) {
       return;
     }
+    void refreshDirectDnsHistory();
     if (Date.now() - lastDeviceRefresh >= 3e4) {
       void loadLocalDeviceNames();
     }
