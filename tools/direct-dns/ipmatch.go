@@ -30,6 +30,7 @@ const maxIPPrefixes = 500000
 type ipMatchPlan struct {
 	Version int
 	LocalDomain string
+	DNSStrategy string
 	Guard []object
 	Sections []ipMatchSection
 }
@@ -364,6 +365,9 @@ func (m *ipMatcher) decision(req ipMatchRequest)(out ipMatchResult){
 	name,ok:=question(req.Query)
 	typ:=qtype(req.Query)
 	if req.Version!=ipmatchProtocol||!ok||(typ!=1&&typ!=28)||!req.Source.IsValid()||(req.Profile.Inbound!=clientInbound&&req.Profile.Inbound!=systemInbound){
+		out.Reason="unsupported_question";return
+	}
+	if (m.plan.DNSStrategy=="ipv4_only"&&typ==28)||(m.plan.DNSStrategy=="ipv6_only"&&typ==1){
 		out.Reason="unsupported_question";return
 	}
 	local:=strings.ToLower(strings.Trim(m.plan.LocalDomain,"."))

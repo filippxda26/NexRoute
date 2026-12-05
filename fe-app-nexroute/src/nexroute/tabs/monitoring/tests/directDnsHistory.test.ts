@@ -133,7 +133,11 @@ describe('IPMatch history', () => {
       resolve_ms: 8,
       match_us: 42,
     };
-    expect(directDnsEvents({ events: [event] })[0]).toMatchObject({ ...event, id: 'relay:ip-1', network: 'dns/udp · nexroute-direct-dns' });
+    expect(directDnsEvents({ events: [event] })[0]).toMatchObject({
+      ...event,
+      id: 'relay:ip-1',
+      network: 'dns/udp · nexroute-direct-dns',
+    });
     expect(
       directDnsActiveEvents({
         active: [{ ...event, ended: 0, outcome: 'checking' }],

@@ -1974,6 +1974,7 @@ function build(context) {
     if (ipmatch) {
         context.native_ipmatch.Version = 1;
         context.native_ipmatch.LocalDomain = local_resolver_domain();
+        context.native_ipmatch.DNSStrategy = option(settings, "dns_strategy", "");
         context.native_ipmatch.Guard = slice(config.dns.rules, 0);
         context.native_ipmatch.Sections = [];
     }

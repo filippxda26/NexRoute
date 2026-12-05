@@ -78,14 +78,7 @@ jobs:
           go test -race ./...
           go test -tags ipmatch ./...
           go build -tags ipmatch -o /tmp/nexroute-direct-dns-ipmatch .
-          go test -run '^
-
-      - name: Validate native DNS nftables rules in an isolated namespace
-        working-directory: tools/direct-dns
-        env:
-          NEXROUTE_TEST_NFT: "1"
-        run: go test -count=1 -run "^TestRedirectPlanProtocolGate$" -v
- -bench '^BenchmarkIPMatch' -benchmem ./...
+          go test -run '^$' -bench '^BenchmarkIPMatch' -benchmem ./...
 
       - name: Validate native DNS nftables rules in an isolated namespace
         working-directory: tools/direct-dns

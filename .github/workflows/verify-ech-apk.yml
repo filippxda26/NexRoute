@@ -132,6 +132,7 @@ jobs:
           (
             cd test-release
             sha256sum nexroute_2.1.8_aarch64_cortex-a53.apk nexroute_2.1.8_x86_64.apk > APK-SHA256SUMS
+            sha256sum -c SHA256SUMS
             sha256sum -c APK-SHA256SUMS
             sha256sum -c DIRECT-DNS-SHA256SUMS
           )
