@@ -217,8 +217,7 @@ function activeCount() {
       .descendants()
       .find(
         (element) => element.attrs.class === 'fkp_monitoring-page__tab-count',
-      )
-      ?.textContent ?? ''
+      )?.textContent ?? ''
   );
 }
 
@@ -733,47 +732,44 @@ describe('Direct DNS history', () => {
 });
 
 describe('Native Direct DNS active monitoring', () => {
-  it(
-    'keeps in-flight DNS separate from Clash and moves only confirmed completions to history',
-    async () => {
-      answer('a');
-      const event = {
-        id: 'native-in-flight',
-        domain: 'example.ru',
-        source: '192.168.1.101',
-        network: 'udp',
-        system: false,
-        started: Date.now(),
-        ended: 0,
-        upload: 25,
-      };
-      mocks.directDnsHistory.mockResolvedValue({
-        success: true,
-        data: { active: [event], events: [] },
-      });
-      await openMonitoring();
-      choose('monitoring-route-filter', 'direct-out');
-      expect(hosts()).toEqual(['example.ru']);
-      expect(activeCount()).toBe('1');
-      expect(byId('monitoring-close-all').disabled).toBe(true);
-      await vi.advanceTimersByTimeAsync(2000);
-      expect(hosts()).toEqual(['example.ru']);
+  it('keeps in-flight DNS separate from Clash and moves only confirmed completions to history', async () => {
+    answer('a');
+    const event = {
+      id: 'native-in-flight',
+      domain: 'example.ru',
+      source: '192.168.1.101',
+      network: 'udp',
+      system: false,
+      started: Date.now(),
+      ended: 0,
+      upload: 25,
+    };
+    mocks.directDnsHistory.mockResolvedValue({
+      success: true,
+      data: { active: [event], events: [] },
+    });
+    await openMonitoring();
+    choose('monitoring-route-filter', 'direct-out');
+    expect(hosts()).toEqual(['example.ru']);
+    expect(activeCount()).toBe('1');
+    expect(byId('monitoring-close-all').disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(hosts()).toEqual(['example.ru']);
 
-      mocks.directDnsHistory.mockResolvedValue({
-        success: true,
-        data: {
-          active: [],
-          events: [{ ...event, ended: Date.now(), download: 40 }],
-        },
-      });
-      await vi.advanceTimersByTimeAsync(1000);
-      expect(activeCount()).toBe('1');
-      expect(hosts()).toEqual(['No active connections', 'example.ru']);
-      await vi.advanceTimersByTimeAsync(10000);
-      expect(activeCount()).toBe('0');
-      expect(hosts()).toEqual(['No active connections']);
-      showTab('monitoring-tab-closed');
-      expect(hosts()).toEqual(['example.ru']);
-    },
-  );
+    mocks.directDnsHistory.mockResolvedValue({
+      success: true,
+      data: {
+        active: [],
+        events: [{ ...event, ended: Date.now(), download: 40 }],
+      },
+    });
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(activeCount()).toBe('1');
+    expect(hosts()).toEqual(['No active connections', 'example.ru']);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(activeCount()).toBe('0');
+    expect(hosts()).toEqual(['No active connections']);
+    showTab('monitoring-tab-closed');
+    expect(hosts()).toEqual(['example.ru']);
+  });
 });
