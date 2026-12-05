@@ -5,18 +5,29 @@ let exec = require("core.exec");
 
 let paths = { dir: "/var/run/nexroute/direct-dns/" };
 
-function native_events() {
-    // These are completed historical events, not proof of a running worker.
+function native_snapshot() {
     let path = paths.dir + "dns-history.json";
     let size = fs.stat(path)?.size;
-    if (size == null || size > 128 * 1024)
-        return [];
+    let empty = { events: [], active: [] };
+    if (size == null || size > 256 * 1024)
+        return empty;
     let stats = common.read_json_file(path);
     if (type(stats) != "object")
-        return [];
+        return empty;
     let events = common.array_or_empty(stats.events);
-    return slice(events, max(0, length(events) - 128));
+    let active = [];
+    // Completed history survives restarts; in-flight rows must belong to
+    // the current live worker and a recent publication.
+    let pid = trim(fs.readfile(paths.dir + "worker.pid") ?? "");
+    let age = common.now_seconds() - (stats.updated_at ?? 0);
+    if (pid != "" && pid == common.as_string(stats.pid) && common.pid_alive(pid) && age >= 0 && age <= 2) {
+        let pending = common.array_or_empty(stats.active);
+        active = slice(pending, max(0, length(pending) - 128));
+    }
+    return { events: slice(events, max(0, length(events) - 128)), active };
 }
+
+function native_events() { return native_snapshot().events; }
 
 // Do not enable verbose logging globally or send unrelated log messages to the UI.
 function core_lines(text) {
@@ -38,10 +49,9 @@ function core_lines(text) {
 }
 
 function snapshot() {
-    return {
-        events: native_events(),
-        coreLogs: core_lines(exec.output([ "logread", "-l", "400", "-e", "^sing-box" ]))
-    };
+    let result = native_snapshot();
+    result.coreLogs = core_lines(exec.output([ "logread", "-l", "400", "-e", "^sing-box" ]));
+    return result;
 }
 
-return { paths, native_events, core_lines, snapshot };
+return { paths, native_events, native_snapshot, core_lines, snapshot };

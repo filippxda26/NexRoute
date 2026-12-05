@@ -573,11 +573,9 @@ func (p *policy) forward(profile relayProfile, network string, src netip.Addr, m
 		}
 	}()
 	if p.direct(msg, src, profile) {
-		started := time.Now()
+		event := p.history.begin(profile, network, src, msg, time.Now())
 		response, err = exchange(network, "127.0.0.1:53", netip.Addr{}, relayMark, msg)
-		if err == nil {
-			p.history.record(profile, network, src, msg, response, started)
-		}
+		p.history.finish(event, response, err)
 		return response, err
 	}
 	src = src.Unmap()
@@ -838,6 +836,8 @@ func runIntegrated(planPath, pidPath string) error {
 	defer stop()
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
+	historyTick := time.NewTicker(500 * time.Millisecond)
+	defer historyTick.Stop()
 	if len(p.CoreSets) > 0 {
 		// Decompilation and file polling must never block the nft capture lease
 		// or the DNS health-check loop.
@@ -866,7 +866,8 @@ func runIntegrated(planPath, pidPath string) error {
 			if e = arm(); e != nil {
 				return e
 			}
-			pol.history.publish(historyPath)
+		case <-historyTick.C:
+			pol.history.publishIfNeeded(historyPath)
 		}
 	}
 }

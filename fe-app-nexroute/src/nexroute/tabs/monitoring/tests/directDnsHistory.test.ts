@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { directDnsEvents } from '../directDnsHistory';
+import { directDnsActiveEvents, directDnsEvents } from '../directDnsHistory';
 
 function line(message: string, context = '123') {
   return (
@@ -46,5 +46,31 @@ describe('Direct DNS log evidence', () => {
         ],
       }),
     ).toEqual([]);
+  });
+});
+
+describe('Native Direct DNS active snapshots', () => {
+  it('only exposes unfinished native queries and preserves their completion identity', () => {
+    const event = {
+      id: 'query',
+      domain: 'example.com',
+      network: 'udp',
+      system: false,
+      started: 1000,
+      ended: 0,
+    };
+    const completed = { ...event, ended: 1001 };
+    const active = directDnsActiveEvents({
+      active: [event, completed],
+      events: [completed],
+    });
+    expect(active).toHaveLength(1);
+    expect(active[0]).toMatchObject({
+      id: 'relay:query',
+      ended: 0,
+      network: 'dns/udp · nexroute-direct-dns',
+    });
+    expect(directDnsEvents({ events: [completed] })[0].id).toBe(active[0].id);
+    expect(directDnsActiveEvents({ events: [completed] })).toEqual([]);
   });
 });

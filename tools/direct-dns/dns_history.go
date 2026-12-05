@@ -24,19 +24,22 @@ type dnsHistoryEvent struct {
 	Download int    `json:"download"`
 }
 
-// Only successful native exchanges are retained; fallback requests belong to sing-box.
+// Track native exchanges only; fallback requests belong to sing-box.
 type dnsHistory struct {
 	mu       sync.Mutex
 	sequence uint64
 	events   []dnsHistoryEvent
+	active   map[string]dnsHistoryEvent
+	dirty    bool
 }
 
-func (h *dnsHistory) record(profile relayProfile, network string, src netip.Addr, msg, response []byte, started time.Time) {
+// begin registers a real in-flight query before forwarding it to dnsmasq.
+// The active list is bounded independently of completed history.
+func (h *dnsHistory) begin(profile relayProfile, network string, src netip.Addr, msg []byte, started time.Time) dnsHistoryEvent {
 	name, ok := question(msg)
 	if !ok || name == healthName {
-		return
+		return dnsHistoryEvent{}
 	}
-	ended := time.Now()
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.sequence++
@@ -44,9 +47,31 @@ func (h *dnsHistory) record(profile relayProfile, network string, src netip.Addr
 		ID: fmt.Sprintf("%d-%d-%d", os.Getpid(), started.UnixNano(), h.sequence),
 		Domain: name, Source: src.Unmap().WithZone("").String(), Network: network,
 		System: profile.Inbound == systemInbound, QType: qtype(msg),
-		Started: started.UnixMilli(), Ended: ended.UnixMilli(),
-		Upload: len(msg), Download: len(response),
+		Started: started.UnixMilli(), Upload: len(msg),
 	}
+	if len(h.active) < dnsHistoryLimit {
+		if h.active == nil {
+			h.active = make(map[string]dnsHistoryEvent)
+		}
+		h.active[event.ID] = event
+		h.dirty = true
+	}
+	return event
+}
+
+func (h *dnsHistory) finish(event dnsHistoryEvent, response []byte, err error) {
+	if event.ID == "" {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	delete(h.active, event.ID)
+	h.dirty = true
+	if err != nil {
+		return
+	}
+	event.Ended = max(event.Started, time.Now().UnixMilli())
+	event.Download = len(response)
 	if len(h.events) == dnsHistoryLimit {
 		copy(h.events, h.events[1:])
 		h.events[len(h.events)-1] = event
@@ -55,10 +80,15 @@ func (h *dnsHistory) record(profile relayProfile, network string, src netip.Addr
 	}
 }
 
+// Retain the completed-event helper used by existing history tests.
+func (h *dnsHistory) record(profile relayProfile, network string, src netip.Addr, msg, response []byte, started time.Time) {
+	h.finish(h.begin(profile, network, src, msg, started), response, nil)
+}
+
 // Restore only the bounded private runtime history, never a persistent log.
 func (h *dnsHistory) restore(path string) {
 	info, err := os.Stat(path)
-	if err != nil || info.Size() > 128*1024 {
+	if err != nil || info.Size() > 256*1024 {
 		return
 	}
 	data, err := os.ReadFile(path)
@@ -76,12 +106,30 @@ func (h *dnsHistory) restore(path string) {
 	h.mu.Unlock()
 }
 
+func (h *dnsHistory) publishIfNeeded(path string) {
+	h.mu.Lock()
+	needed := h.dirty || len(h.active) != 0
+	h.mu.Unlock()
+	if needed {
+		h.publish(path)
+	}
+}
+
 func (h *dnsHistory) publish(path string) {
 	h.mu.Lock()
 	events := append([]dnsHistoryEvent{}, h.events...)
+	active := make([]dnsHistoryEvent, 0, len(h.active))
+	for _, event := range h.active {
+		active = append(active, event)
+	}
+	h.dirty = false
 	h.mu.Unlock()
-	// Best effort, atomic and bounded, in the existing private runtime directory.
-	_ = jsonFile(path, map[string]any{
-		"pid": os.Getpid(), "updated_at": time.Now().Unix(), "events": events,
-	})
+	// Atomic and bounded, in the existing private runtime directory.
+	if err := jsonFile(path, map[string]any{
+		"pid": os.Getpid(), "updated_at": time.Now().Unix(), "events": events, "active": active,
+	}); err != nil {
+		h.mu.Lock()
+		h.dirty = true
+		h.mu.Unlock()
+	}
 }

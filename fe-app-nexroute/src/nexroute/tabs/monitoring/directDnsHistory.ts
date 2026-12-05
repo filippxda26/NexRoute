@@ -14,6 +14,7 @@ export interface DirectDnsEvent {
 
 export interface DirectDnsSnapshot {
   events?: DirectDnsEvent[];
+  active?: DirectDnsEvent[];
   coreLogs?: string[];
 }
 
@@ -143,4 +144,29 @@ export function directDnsEvents(
       })),
     ...coreDnsEvents(logs),
   ].sort((a, b) => a.ended - b.ended);
+}
+
+// Only the relay's live-worker snapshot can establish an in-flight Direct
+// query. Never manufacture active entries from completed DNS history.
+export function directDnsActiveEvents(
+  snapshot?: DirectDnsSnapshot,
+): DirectDnsEvent[] {
+  const active = Array.isArray(snapshot?.active) ? snapshot.active : [];
+  return active
+    .filter(
+      (event) =>
+        event &&
+        typeof event.id === 'string' &&
+        typeof event.domain === 'string' &&
+        event.domain &&
+        ['tcp', 'udp'].includes(event.network) &&
+        Number.isFinite(event.started) &&
+        Math.abs(event.started) <= 8640000000000000 &&
+        event.ended === 0,
+    )
+    .map((event) => ({
+      ...event,
+      id: 'relay:' + event.id,
+      network: 'dns/' + event.network + ' · nexroute-direct-dns',
+    }));
 }

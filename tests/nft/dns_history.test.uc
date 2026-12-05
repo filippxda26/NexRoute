@@ -19,8 +19,9 @@ t.test("completed native DNS history remains available without a live worker", (
     let original = history.paths.dir;
     history.paths.dir = stub.tmpdir() + "/";
     let events = [ { id: "past", domain: "example.com" } ];
-    fs.writefile(history.paths.dir + "dns-history.json", sprintf("%J", { pid: 999999, updated_at: 1, events }));
+    fs.writefile(history.paths.dir + "dns-history.json", sprintf("%J", { pid: 999999, updated_at: 1, events, active: [ { id: "in-flight" } ] }));
     t.eq(history.native_events(), events);
+    t.eq(history.native_snapshot().active, []);
     fs.unlink(history.paths.dir + "dns-history.json");
     t.eq(history.native_events(), []);
     history.paths.dir = original;
