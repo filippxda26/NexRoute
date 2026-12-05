@@ -55,4 +55,4 @@ When the Direct filter is selected, the Active + DNS (10 s) counter includes in-
 
 ## Optional IP-CIDR DNS matcher
 
-See [IPMATCH.md](IPMATCH.md) for separate packaging, supported rule semantics, fail-open behavior, testing and device benchmarks. The original domain-based native Direct DNS setting remains independent.
+See [IPMATCH.md](IPMATCH.md) for per-section opt-in, compact APK packaging, optional split packages, supported rule semantics, fail-open behavior, testing and device benchmarks. The original domain-based native Direct DNS setting remains independent.

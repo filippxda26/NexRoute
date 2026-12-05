@@ -28479,6 +28479,44 @@ function createSectionContent(section2) {
   o.retain = true;
   o.depends("action", "direct");
   o.modalonly = true;
+  const ipmatchDescription = _(
+    "Check real DNS answers against IP-CIDR and supported IP rule sets of this Direct section before sing-box. The compact NexRoute APK includes the required DNS components. Unsupported rules stay in the core."
+  );
+  o = section2.taboption(
+    "settings",
+    form.Flag,
+    "direct_dns_ipmatch",
+    _("Direct DNS IP rule checking"),
+    ipmatchDescription
+  );
+  o.default = "0";
+  o.rmempty = false;
+  o.retain = true;
+  o.depends("action", "direct");
+  o.modalonly = true;
+  o.load = async function(sectionId) {
+    const result = await callBaseMethod(
+      NexRoute.AvailableMethods.DIRECT_DNS_IPMATCH_STATUS,
+      [],
+      "/usr/bin/nexroute",
+      { timeout: 5e3 }
+    );
+    let status = _("Could not check IP matcher availability.");
+    if (result.success && typeof result.data?.installed === "boolean") {
+      if (!result.data.installed) {
+        status = _("IP matcher not installed; normal Direct DNS remains available.");
+      } else if (!result.data.relay) {
+        status = _("Native Direct DNS relay is not installed.");
+      } else if (!result.data.compatible) {
+        status = _("IP matcher and relay versions are incompatible.");
+      } else {
+        status = _("IP matcher available; apply settings to activate.");
+      }
+    }
+    this.description = ipmatchDescription + " " + status;
+    const value = uci.get(NEXROUTE_UCI_PACKAGE, sectionId, this.option);
+    return ["1", "true", "yes", "on"].includes(`${value ?? ""}`) ? "1" : "0";
+  };
   const dnsServerOption = section2.taboption(
     "settings",
     form.DynamicList,
@@ -30666,41 +30704,6 @@ function addDnsOptions(section2) {
   );
   o.default = "0";
   o.rmempty = false;
-  const ipmatchDescription = _(
-    "Check real DNS answers against IP-CIDR rules and supported Direct IP rule sets before forwarding the query to sing-box. Requires the separately installed nexroute-direct-dns-ipmatch component. Unsupported rules are handled by the core."
-  );
-  o = section2.option(
-    form.Flag,
-    "direct_dns_ipmatch",
-    _("Direct DNS IP rule checking"),
-    ipmatchDescription
-  );
-  o.default = "0";
-  o.rmempty = false;
-  o.load = async function(sectionId) {
-    const result = await callBaseMethod(
-      NexRoute.AvailableMethods.DIRECT_DNS_IPMATCH_STATUS,
-      [],
-      "/usr/bin/nexroute",
-      { timeout: 5e3 }
-    );
-    let status = _("Could not check IP matcher availability.");
-    if (result.success && typeof result.data?.installed === "boolean") {
-      if (!result.data.installed) {
-        status = _(
-          "IP matcher not installed; normal Direct DNS remains available."
-        );
-      } else if (!result.data.relay) {
-        status = _("Native Direct DNS relay is not installed.");
-      } else if (!result.data.compatible) {
-        status = _("IP matcher and relay versions are incompatible.");
-      } else {
-        status = _("IP matcher available; apply settings to activate.");
-      }
-    }
-    this.description = ipmatchDescription + " " + status;
-    return await this.super("load", [sectionId]) ?? this.default;
-  };
   createStaticHostsOption(section2);
   o = section2.option(
     form.Value,

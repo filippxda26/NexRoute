@@ -31,14 +31,14 @@ func ipTestReply(q []byte, values ...string) []byte {
 	return r
 }
 func ipTestSection(name,action string,rules ...object)ipMatchSection{
-	return ipMatchSection{Name:name,Action:action,Route:rules}
+	return ipMatchSection{Name:name,Action:action,Enabled:action=="direct",Route:rules}
 }
 func ipTestPlan(sections ...ipMatchSection)relayPlan{
-	return relayPlan{IPMatch:&ipMatchPlan{Version:1,LocalDomain:"home",Sections:sections}}
+	return relayPlan{IPMatch:&ipMatchPlan{Version:ipmatchProtocol,LocalDomain:"home",Sections:sections}}
 }
 func ipTestRequest(name string,typ uint16,ips ...string)ipMatchRequest{
 	q:=query(name,typ)
-	r:=ipMatchRequest{Version:1,Profile:relayProfile{Inbound:clientInbound,MAC:"02:00:00:00:00:12"},Source:netip.MustParseAddr("192.168.1.5"),Query:q,Probe:len(ips)==0}
+	r:=ipMatchRequest{Version:ipmatchProtocol,Profile:relayProfile{Inbound:clientInbound,MAC:"02:00:00:00:00:12"},Source:netip.MustParseAddr("192.168.1.5"),Query:q,Probe:len(ips)==0}
 	if !r.Probe{r.Reply=ipTestReply(q,ips...)}
 	return r
 }
@@ -171,7 +171,7 @@ func TestIPMatchForwardWireAndFailure(t *testing.T){
 	src:=netip.MustParseAddr("127.0.0.1")
 	resolve:=func(timeout time.Duration)([]byte,error){return exchangeModeTimeout("udp",real,netip.Addr{},0,q,false,timeout)}
 	fallback:=func()([]byte,error){return exchange("udp",core,netip.Addr{},0,q)}
-	check:=func(r ipMatchRequest)ipMatchResult{r.Version=1;return m.decision(r)}
+	check:=func(r ipMatchRequest)ipMatchResult{r.Version=ipmatchProtocol;return m.decision(r)}
 	resp,e:=pol.forwardWith(profile,"udp",src,q,resolve,fallback,check)
 	if e!=nil||!bytes.Equal(resp,ipTestReply(q,"192.0.2.8"))||realCount.Load()!=1||coreCount.Load()!=0{t.Fatal("direct did not return real packet",e)}
 	// Simulate a missing/crashed worker before the probe: the real resolver
@@ -238,6 +238,31 @@ func TestIPMatchPreparePlan(t *testing.T){
 	if got.IPMatch==nil||len(got.Profiles)!=2||!got.Profiles[0].CaptureAll||!got.Profiles[1].CaptureAll{t.Fatal(got)}
 	c,e:=readObject(core);if e!=nil||c["__native_ipmatch"]!=nil{t.Fatal("internal plan leaked into core",e)}
 }
+func TestIPMatchPerSectionOptIn(t *testing.T) {
+	off := ipTestSection("off","direct",object{"ip_cidr":"192.0.2.0/25"})
+	off.Enabled = false
+	on := ipTestSection("on","direct",object{"ip_cidr":"192.0.2.0/24"})
+	if ipPlanHasCandidate(ipTestPlan(off).IPMatch) { t.Fatal("disabled Direct became candidate") }
+	m := ipTestMatcher(t, ipTestPlan(off,on))
+	if out:=m.decision(ipTestRequest("example.test",1,"192.0.2.10"));out.Direct { t.Fatal("disabled higher priority section became native",out) }
+	if out:=m.decision(ipTestRequest("example.test",1,"192.0.2.150"));!out.Direct { t.Fatal("enabled section missed",out) }
+	if out:=m.decision(ipTestRequest("example.test",1,"192.0.2.10","192.0.2.150"));out.Direct { t.Fatal("mixed disabled/enabled accepted",out) }
+}
+func TestIPMatchScopedCapture(t *testing.T) {
+	route := object{"type":"logical","mode":"and","rules":[]any{
+		object{"rule_set":"geo","inbound":"tproxy-in"},
+		object{"source_ip_cidr":"192.168.10.0/24","source_mac_address":"02:00:00:00:00:12"},
+	}}
+	client := relayProfile{Inbound:clientInbound,MAC:"02:00:00:00:00:12"}
+	other := relayProfile{Inbound:clientInbound,MAC:"02:00:00:00:00:13"}
+	router := relayProfile{Inbound:systemInbound}
+	applyIPMatchCapture(&client,route)
+	applyIPMatchCapture(&other,route)
+	applyIPMatchCapture(&router,route)
+	if client.CaptureAll||len(client.CaptureCIDRs)!=1||client.CaptureCIDRs[0]!="192.168.10.0/24" { t.Fatal(client) }
+	for _,p:=range []relayProfile{other,router} { if p.CaptureAll||len(p.CaptureCIDRs)!=0 { t.Fatal("capture widened",p) } }
+}
+
 func BenchmarkIPMatchIndex(b *testing.B){
 	var values []string
 	for i:=0;i<65536;i++{values=append(values,fmt.Sprintf("10.%d.%d.0/25",i/256,i%256))}
@@ -265,7 +290,7 @@ func BenchmarkIPMatchForward(b *testing.B){
 			target,_:=ipTestBackend(b,"192.0.2.1")
 			resolve:=func(timeout time.Duration)([]byte,error){return exchangeModeTimeout("udp",target,netip.Addr{},0,q,false,timeout)}
 			fallback:=func()([]byte,error){return resolve(time.Second)}
-			check:=func(r ipMatchRequest)ipMatchResult{r.Version=1;return m.decision(r)}
+			check:=func(r ipMatchRequest)ipMatchResult{r.Version=ipmatchProtocol;return m.decision(r)}
 			b.ReportAllocs();b.ResetTimer()
 			for i:=0;i<b.N;i++{if _,e:=pol.forwardWith(profile,"udp",src,q,resolve,fallback,check);e!=nil{b.Fatal(e)}}
 		})

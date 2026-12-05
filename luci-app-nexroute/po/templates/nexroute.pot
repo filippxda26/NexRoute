@@ -4142,7 +4142,7 @@ msgstr ""
 msgid "Direct DNS IP rule checking"
 msgstr ""
 
-msgid "Check real DNS answers against IP-CIDR rules and supported Direct IP rule sets before forwarding the query to sing-box. Requires the separately installed nexroute-direct-dns-ipmatch component. Unsupported rules are handled by the core."
+msgid "Check real DNS answers against IP-CIDR and supported IP rule sets of this Direct section before sing-box. The compact NexRoute APK includes the required DNS components. Unsupported rules stay in the core."
 msgstr ""
 
 msgid "IP matcher available; apply settings to activate."

@@ -487,9 +487,15 @@ func prepareIntegrated(input, output, planPath, cache string, period time.Durati
 	p.Profiles = append(p.Profiles, relayProfile{Inbound: systemInbound, Port: firstPort + i, Backend: firstBackend + i})
 	for i := range p.Profiles {
 		pr := &p.Profiles[i]
-		// IP match is a separate global opt-in. The existing nft exclusions,
-		// MAC profiles and transparent fallback apply to every captured query.
-		if p.IPMatch != nil { pr.CaptureAll = true }
+		// Capture only sources eligible for opted-in IP rules.
+		if p.IPMatch != nil {
+			for _, section := range p.IPMatch.Sections {
+				if section.Action != "direct" || !section.Enabled { continue }
+				for _, r := range section.Route {
+					applyIPMatchCapture(pr, r)
+				}
+			}
+		}
 		for _, r := range rules {
 			if r["__native_direct"] != true || !has(stringsOf(r["inbound"]), pr.Inbound) {
 				continue
