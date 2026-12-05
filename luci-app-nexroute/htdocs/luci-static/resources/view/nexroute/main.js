@@ -30634,7 +30634,7 @@ function addDnsOptions(section2) {
       }
     }
     this.description = ipmatchDescription + " " + status;
-    return this.cfgvalue(sectionId) ?? this.default;
+    return (await this.super("load", [sectionId])) ?? this.default;
   };
   createStaticHostsOption(section2);
   o = section2.option(

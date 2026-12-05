@@ -387,6 +387,32 @@ it('defaults to Google and keeps extended quality diagnostics opt-in', () => {
   ).toBe('0');
 });
 
+it('reloads IPMatch from UCI and preserves both explicit switch states', async () => {
+  const { section, sid } = buildSettings();
+  const option = section.children.find(
+    (child) => child.option === 'direct_dns_ipmatch',
+  );
+  expect(await option.load(sid)).toBe('0');
+  await section.load();
+
+  for (const value of ['1', '0', '1']) {
+    option.formvalue = () => value;
+    await option.parse(sid);
+    delete option.formvalue;
+    expect(harness.uci.get('nexroute', sid, option.option)).toBe(value);
+
+    await section.load();
+    expect(option.cfgvalue(sid)).toBe(value);
+    harness.operations.length = 0;
+    await option.parse(sid);
+    expect(harness.operations).toEqual([]);
+  }
+
+  harness.uci.unset('nexroute', sid, option.option);
+  await section.load();
+  expect(option.cfgvalue(sid)).toBe('0');
+});
+
 it('shows native Direct DNS only in the section editor and preserves old settings', async () => {
   const settings = loadShippedConfig();
   expect(

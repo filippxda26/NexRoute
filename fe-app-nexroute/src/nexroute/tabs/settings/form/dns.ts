@@ -157,7 +157,7 @@ export function addDnsOptions(section: CBISection) {
       }
     }
     this.description = ipmatchDescription + ' ' + status;
-    return this.cfgvalue(sectionId) ?? this.default;
+    return (await this.super('load', [sectionId])) ?? this.default;
   };
 
   createStaticHostsOption(section);
