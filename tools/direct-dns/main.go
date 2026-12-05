@@ -61,7 +61,7 @@ func appendSet(dst *domains, path string) error {
 	if err := dec.Decode(&set); err != nil {
 		return err
 	}
-	if set.Version < 1 || set.Version > 4 || len(set.Rules) == 0 {
+	if set.Version < 1 || set.Version > 5 || len(set.Rules) == 0 {
 		return errors.New("unsupported or empty rule set")
 	}
 	for _, raw := range set.Rules {
@@ -79,8 +79,24 @@ func appendSet(dst *domains, path string) error {
 			}
 		}
 		var d domains
-		if err := json.Unmarshal(raw, &d); err != nil {
-			return err
+		for key, dst := range map[string]*[]string{
+			"domain": &d.Domain, "domain_suffix": &d.Suffix,
+			"domain_keyword": &d.Keyword, "domain_regex": &d.Regex,
+		} {
+			value, present := fields[key]
+			if !present {
+				continue
+			}
+			if err := json.Unmarshal(value, dst); err != nil {
+				var single string
+				if err := json.Unmarshal(value, &single); err != nil {
+					return fmt.Errorf("invalid %s: %w", key, err)
+				}
+				*dst = []string{single}
+			}
+			if len(*dst) == 0 {
+				return fmt.Errorf("empty %s", key)
+			}
 		}
 		count := len(d.Domain) + len(d.Suffix) + len(d.Keyword) + len(d.Regex)
 		if _, ip := fields["ip_cidr"]; ip {

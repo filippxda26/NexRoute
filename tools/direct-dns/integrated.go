@@ -11,7 +11,6 @@ import (
 	"io"
 	"log"
 	"net"
-	"net/http"
 	"net/netip"
 	"os"
 	"os/exec"
@@ -19,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 )
@@ -46,10 +46,11 @@ type relayPlan struct {
 	Sets           map[string]string
 	Profiles       []relayProfile
 	IPv6           bool
-	RefreshSeconds int64
+	CoreSets       map[string]string // remote rule-set cache files owned by sing-box
 }
 type policy struct {
 	plan  relayPlan
+	rulesMu sync.RWMutex
 	rules []compiledRule
 	failures chan error
 	requestFailures chan error
@@ -146,7 +147,17 @@ func readObject(path string) (object, error) {
 	e = json.Unmarshal(b, &o)
 	return o, e
 }
-func loadSnapshot(path string) (domains, error) { var d domains; e := appendSet(&d, path); return d, e }
+func loadSnapshot(path string) (domains, error) {
+	var d domains
+	if err := appendSet(&d, path); err != nil {
+		return domains{}, err
+	}
+	r := rule{Action: "direct", domains: d}
+	if err := r.prepare(); err != nil {
+		return domains{}, err
+	}
+	return d, nil
+}
 func duration(s string) time.Duration {
 	if strings.HasSuffix(s, "d") {
 		var d int
@@ -160,128 +171,37 @@ func duration(s string) time.Duration {
 	}
 	return d
 }
-func downloadSet(ctx context.Context, url string, mark int) ([]byte, error) {
-	d := net.Dialer{Timeout: 5 * time.Second}
-	if mark != 0 {
-		d.Control = socketControl(mark, false)
+// Local rule sets keep their existing immutable snapshot shared with the core.
+// Remote sets are never downloaded or rewritten by this helper.
+func snapshot(ctx context.Context, cache string, rs object, _ time.Duration) (string, error) {
+	if str(rs["type"]) != "local" {
+		return "", errors.New("only local rule sets can be pinned")
 	}
-	tr := &http.Transport{DialContext: d.DialContext, TLSHandshakeTimeout: 5 * time.Second}
-	defer tr.CloseIdleConnections()
-	client := &http.Client{Transport: tr, Timeout: 15 * time.Second, CheckRedirect: func(r *http.Request, via []*http.Request) error {
-		if len(via) > 4 || r.URL.Scheme != "https" {
-			return errors.New("unsafe rule-set redirect")
-		}
-		return nil
-	}}
-	req, e := http.NewRequestWithContext(ctx, "GET", url, nil)
-	if e != nil {
-		return nil, e
+	path := str(rs["path"])
+	if !filepath.IsAbs(path) {
+		return "", errors.New("relative rule-set path")
 	}
-	if req.URL.Scheme != "https" && req.URL.Scheme != "http" {
-		return nil, errors.New("unsupported rule-set URL")
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
 	}
-	r, e := client.Do(req)
-	if e != nil {
-		return nil, e
+	defer f.Close()
+	b, err := readSetBytes(f)
+	if err != nil {
+		return "", err
 	}
-	defer r.Body.Close()
-	if r.StatusCode != 200 {
-		return nil, fmt.Errorf("HTTP %d", r.StatusCode)
+	b, err = decodeSet(ctx, cache, b)
+	if err != nil {
+		return "", err
 	}
-	b, e := io.ReadAll(io.LimitReader(r.Body, maxSetSize+1))
-	if e == nil && len(b) > maxSetSize {
-		e = errors.New("rule-set too large")
+	path = filepath.Join(cache, "set-"+hash(b)+".json")
+	if err = atomicFile(path, b); err != nil {
+		return "", err
 	}
-	return b, e
-}
-
-var fetchRuleSet = downloadSet
-
-func snapshot(ctx context.Context, cache string, rs object, period time.Duration) (string, error) {
-	kind := str(rs["type"])
-	var b []byte
-	var e error
-	var index string
-	var old string
-	if kind == "remote" {
-		hc, _ := rs["http_client"].(map[string]any)
-		if d := str(hc["detour"]); d != "" && d != "direct-out" {
-			return "", errors.New("configured download detour is not supported by pre-router")
-		}
-		url := str(rs["url"])
-		index = filepath.Join(cache, "url-"+hash([]byte(url))+".ref")
-		if data, err := os.ReadFile(index); err == nil {
-			old = strings.TrimSpace(string(data))
-			if !strings.HasPrefix(old, cache+string(os.PathSeparator)) {
-				old = ""
-			}
-			if st, err := os.Stat(index); err == nil && old != "" && (period == 0 || time.Since(st.ModTime()) < period) {
-				if _, err = loadSnapshot(old); err == nil {
-					return old, nil
-				}
-			}
-		}
-		b, e = fetchRuleSet(ctx, url, relayMark)
-	} else if kind == "local" {
-		p := str(rs["path"])
-		if !filepath.IsAbs(p) {
-			return "", errors.New("relative rule-set path")
-		}
-		f, err := os.Open(p)
-		if err != nil {
-			return "", err
-		}
-		b, e = io.ReadAll(io.LimitReader(f, maxSetSize+1))
-		f.Close()
-	} else {
-		return "", errors.New("unsupported rule-set type")
+	if _, err = loadSnapshot(path); err != nil {
+		return "", err
 	}
-	if e == nil && len(b) > maxSetSize {
-		e = errors.New("rule-set too large")
-	}
-	if e == nil && !json.Valid(b) {
-		f, err := os.CreateTemp(cache, "source-*.srs")
-		if err != nil {
-			return "", err
-		}
-		path := f.Name()
-		defer os.Remove(path)
-		defer os.Remove(path + ".json")
-		_, e = f.Write(b)
-		f.Close()
-		if e == nil {
-			cmd := exec.CommandContext(ctx, "sing-box", "rule-set", "decompile", "-o", path+".json", path)
-			if out, err := cmd.CombinedOutput(); err != nil {
-				e = fmt.Errorf("SRS decompile: %s: %w", out, err)
-			} else {
-				b, e = os.ReadFile(path + ".json")
-			}
-		}
-	}
-	if e == nil && len(b) > maxSetSize {
-		e = errors.New("decoded rule-set too large")
-	}
-	if e == nil {
-		path := filepath.Join(cache, "set-"+hash(b)+".json")
-		if e = atomicFile(path, b); e == nil {
-			_, e = loadSnapshot(path)
-			if e == nil {
-				if index != "" {
-					e = atomicFile(index, []byte(path))
-				}
-				if e == nil {
-					return path, nil
-				}
-			}
-		}
-	}
-	if old != "" {
-		if _, err := loadSnapshot(old); err == nil {
-			log.Printf("keeping previous rule-set snapshot: %v", e)
-			return old, nil
-		}
-	}
-	return "", e
+	return path, nil
 }
 func ruleMatcher(o object) (rule, error) {
 	r := rule{Action: "direct", domains: domains{Domain: stringsOf(o["domain"]), Suffix: stringsOf(o["domain_suffix"]), Keyword: stringsOf(o["domain_keyword"]), Regex: stringsOf(o["domain_regex"])}}
@@ -299,19 +219,31 @@ func ruleMatcher(o object) (rule, error) {
 	return r, r.prepare()
 }
 func makePolicy(p relayPlan) (*policy, error) {
-	out := &policy{plan: p}
+	rules, err := compilePolicyRules(p, nil)
+	if err != nil {
+		return nil, err
+	}
+	return &policy{plan: p, rules: rules}, nil
+}
+
+func compilePolicyRules(p relayPlan, coreSets map[string]domains) ([]compiledRule, error) {
+	var out []compiledRule
 	for _, o := range p.Rules {
 		r, e := ruleMatcher(o)
 		c := compiledRule{raw: o, matcher: r, valid: e == nil}
 		for _, tag := range stringsOf(o["rule_set"]) {
-			path := p.Sets[tag]
-			if path == "" {
-				c.sets = append(c.sets, "")
-				continue
-			}
-			d, e := loadSnapshot(path)
-			if e != nil {
-				return nil, e
+			d, found := coreSets[tag]
+			if !found {
+				path := p.Sets[tag]
+				if path == "" {
+					c.sets = append(c.sets, "")
+					continue
+				}
+				var err error
+				d, err = loadSnapshot(path)
+				if err != nil {
+					return nil, err
+				}
 			}
 			c.matcher.Domain = append(c.matcher.Domain, d.Domain...)
 			c.matcher.Suffix = append(c.matcher.Suffix, d.Suffix...)
@@ -325,7 +257,7 @@ func makePolicy(p relayPlan) (*policy, error) {
 			}
 			c.sets = append(c.sets, tag)
 		}
-		out.rules = append(out.rules, c)
+		out = append(out, c)
 	}
 	return out, nil
 }
@@ -375,6 +307,8 @@ func (p *policy) direct(msg []byte, src netip.Addr, profile relayProfile) bool {
 		return false
 	}
 	src = src.Unmap().WithZone("")
+	p.rulesMu.RLock()
+	defer p.rulesMu.RUnlock()
 	for _, c := range p.rules {
 		o := c.raw
 		if o["match_response"] == true || str(o["match_response"]) != "" {
@@ -494,7 +428,7 @@ func prepareIntegrated(input, output, planPath, cache string, period time.Durati
 		return errors.New("missing route config")
 	}
 	rules := objects(dns["rules"])
-	p := relayPlan{Rules: rules, Sets: map[string]string{}, IPv6: ipv6}
+	p := relayPlan{Rules: rules, Sets: map[string]string{}, CoreSets: map[string]string{}, IPv6: ipv6}
 	macs := []string{}
 	wanted := map[string]bool{}
 	last := -1
@@ -570,8 +504,13 @@ func prepareIntegrated(input, output, planPath, cache string, period time.Durati
 		if !wanted[tag] {
 			continue
 		}
-		if str(rs["type"]) == "remote" && period > 0 {
-			p.RefreshSeconds = int64(min(period, time.Hour) / time.Second)
+		if str(rs["type"]) == "remote" {
+			// Preserve the remote provider exactly, including its detour, format,
+			// initial path and refresh interval. The core owns all HTTP requests.
+			if path := coreRuleSetPath(cfg, tag); path != "" {
+				p.CoreSets[tag] = path
+			}
+			continue
 		}
 		path, err := snapshot(ctx, cache, rs, period)
 		if err != nil || path == "" {
@@ -899,11 +838,10 @@ func runIntegrated(planPath, pidPath string) error {
 	defer stop()
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
-	var refresh <-chan time.Time
-	if p.RefreshSeconds > 0 {
-		t := time.NewTicker(time.Duration(p.RefreshSeconds) * time.Second)
-		defer t.Stop()
-		refresh = t.C
+	if len(p.CoreSets) > 0 {
+		// Decompilation and file polling must never block the nft capture lease
+		// or the DNS health-check loop.
+		go pol.watchCoreSets(ctx, filepath.Join(filepath.Dir(planPath), "cache"))
 	}
 	var nextHealthCheck time.Time
 	for {
@@ -929,14 +867,6 @@ func runIntegrated(planPath, pidPath string) error {
 				return e
 			}
 			pol.history.publish(historyPath)
-		case <-refresh:
-			cmd := exec.Command("/etc/init.d/nexroute", "reload", "on_config_change")
-			cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-			if e = cmd.Start(); e == nil {
-				go cmd.Wait()
-			} else {
-				log.Printf("refresh: %v", e)
-			}
 		}
 	}
 }

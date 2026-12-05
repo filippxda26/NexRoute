@@ -5,15 +5,12 @@ import (
 	"context"
 	"encoding/json"
 	"net"
-	"net/http"
-	"net/http/httptest"
 	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestIntegratedPolicyAndMAC(t *testing.T) {
@@ -82,35 +79,6 @@ func TestIntegratedPolicyAndMAC(t *testing.T) {
 	}
 	if !strings.Contains(redirectPlan(p), "ether saddr 02:00:00:00:00:12") {
 		t.Fatal("MAC redirect missing")
-	}
-}
-func TestSnapshotRefreshAndLastGood(t *testing.T) {
-	old := fetchRuleSet
-	defer func() { fetchRuleSet = old }()
-	fetchRuleSet = func(ctx context.Context, url string, _ int) ([]byte, error) { return downloadSet(ctx, url, 0) }
-	body := `{"version":1,"rules":[{"domain_suffix":["old.example"]}]}`
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(body)) }))
-	defer srv.Close()
-	dir := t.TempDir()
-	rs := object{"type": "remote", "url": srv.URL, "http_client": object{"detour": "direct-out"}}
-	ctx := context.Background()
-	a, e := snapshot(ctx, dir, rs, time.Hour)
-	if e != nil {
-		t.Fatal(e)
-	}
-	body = `{"version":1,"rules":[{"domain_suffix":["new.example"]}]}`
-	idx := filepath.Join(dir, "url-"+hash([]byte(srv.URL))+".ref")
-	past := time.Now().Add(-2 * time.Hour)
-	os.Chtimes(idx, past, past)
-	b, e := snapshot(ctx, dir, rs, time.Hour)
-	if e != nil || a == b {
-		t.Fatal(a, b, e)
-	}
-	body = `{"version":1,"rules":[{"unknown":true}]}`
-	os.Chtimes(idx, past, past)
-	c, e := snapshot(ctx, dir, rs, time.Hour)
-	if e != nil || c != b {
-		t.Fatal("last good snapshot not preserved", c, e)
 	}
 }
 func TestTransparentOriginalIP(t *testing.T) {
