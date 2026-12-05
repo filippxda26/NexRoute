@@ -468,7 +468,7 @@ func ipAnswerIPs(query,reply []byte)([]netip.Addr,error){
 		off=next+10
 		if rtype!=typ||class!=1||off+n>len(reply){return nil,bad}
 		var a netip.Addr
-		if typ==1&&n==4{a=netip.AddrFrom4([4]byte(reply[off:off+n])}else if typ==28&&n==16{a=netip.AddrFrom16([16]byte(reply[off:off+n])}else{return nil,bad}
+		if typ==1&&n==4{a=netip.AddrFrom4([4]byte(reply[off:off+n]))}else if typ==28&&n==16{a=netip.AddrFrom16([16]byte(reply[off:off+n]))}else{return nil,bad}
 		if a.Is4In6(){return nil,bad}
 		ips=append(ips,a);off+=n
 	}
