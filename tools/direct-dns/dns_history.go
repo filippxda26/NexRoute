@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/netip"
 	"os"
@@ -52,6 +53,27 @@ func (h *dnsHistory) record(profile relayProfile, network string, src netip.Addr
 	} else {
 		h.events = append(h.events, event)
 	}
+}
+
+// Restore only the bounded private runtime history, never a persistent log.
+func (h *dnsHistory) restore(path string) {
+	info, err := os.Stat(path)
+	if err != nil || info.Size() > 128*1024 {
+		return
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return
+	}
+	var saved struct {
+		Events []dnsHistoryEvent `json:"events"`
+	}
+	if json.Unmarshal(data, &saved) != nil || len(saved.Events) > dnsHistoryLimit {
+		return
+	}
+	h.mu.Lock()
+	h.events = saved.Events
+	h.mu.Unlock()
 }
 
 func (h *dnsHistory) publish(path string) {

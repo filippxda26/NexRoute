@@ -11,6 +11,7 @@ const BIN = "/usr/bin/nexroute-direct-dns";
 const PENDING = DIR + "/pending.json";
 const ACTIVE = DIR + "/active.json";
 const PID = DIR + "/worker.pid";
+const HISTORY = DIR + "/dns-history.json";
 const MARK = "0x20000000";
 const TABLE = constants.RT_TABLE_NAME;
 
@@ -110,8 +111,10 @@ function clear_connections(plan, normal) {
 
 function stop_worker(clear) {
     if (!active()) {
-        if (clear)
+        if (clear) {
             fs.unlink(PENDING);
+            fs.unlink(HISTORY);
+        }
         return true;
     }
     disarm();
@@ -123,6 +126,7 @@ function stop_worker(clear) {
     if (clear) {
         fs.unlink(ACTIVE);
         fs.unlink(PENDING);
+        fs.unlink(HISTORY);
     }
     return ok;
 }
@@ -130,6 +134,7 @@ function stop_worker(clear) {
 function activate() {
     if (fs.stat(PENDING) == null) {
         fs.unlink(ACTIVE);
+        fs.unlink(HISTORY);
         return true;
     }
     if (!common.write_file_atomic(ACTIVE, fs.readfile(PENDING)))

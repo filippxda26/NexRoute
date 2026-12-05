@@ -6,12 +6,13 @@ let exec = require("core.exec");
 let paths = { dir: "/var/run/nexroute/direct-dns/" };
 
 function native_events() {
-    let stats = common.read_json_file(paths.dir + "dns-history.json");
-    let pid = trim(fs.readfile(paths.dir + "worker.pid") ?? "");
-    if (type(stats) != "object" || pid != common.as_string(stats.pid) || !common.pid_alive(pid))
+    // These are completed historical events, not proof of a running worker.
+    let path = paths.dir + "dns-history.json";
+    let size = fs.stat(path)?.size;
+    if (size == null || size > 128 * 1024)
         return [];
-    let age = common.now_seconds() - (stats.updated_at ?? 0);
-    if (age < 0 || age > 15)
+    let stats = common.read_json_file(path);
+    if (type(stats) != "object")
         return [];
     let events = common.array_or_empty(stats.events);
     return slice(events, max(0, length(events) - 128));

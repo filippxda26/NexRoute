@@ -37,4 +37,13 @@ func TestDNSHistory(t *testing.T) {
 	if saved.Events[0].Source != src.String() || saved.Events[0].QType != 1 {
 		t.Fatal("invalid DNS event", saved.Events[0])
 	}
+	var restarted dnsHistory
+	restarted.restore(path)
+	if len(restarted.events) != dnsHistoryLimit || restarted.events[0].ID != saved.Events[0].ID {
+		t.Fatal("restart discarded completed DNS exchanges")
+	}
+	restarted.record(profile, "udp", src, msg, msg, time.Now())
+	if len(restarted.events) != dnsHistoryLimit || restarted.events[0].ID != saved.Events[1].ID {
+		t.Fatal("restored history did not remain bounded")
+	}
 }

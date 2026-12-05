@@ -52,6 +52,7 @@ type policy struct {
 	plan  relayPlan
 	rules []compiledRule
 	failures chan error
+	requestFailures chan error
 	history dnsHistory
 }
 type compiledRule struct {
@@ -628,11 +629,8 @@ func prepareIntegrated(input, output, planPath, cache string, period time.Durati
 }
 func (p *policy) forward(profile relayProfile, network string, src netip.Addr, msg []byte) (response []byte, err error) {
 	defer func() {
-		if err != nil && p.failures != nil {
-			select {
-			case p.failures <- fmt.Errorf("profile %d %s: %w", profile.Port, network, err):
-			default:
-			}
+		if err != nil {
+			p.reportRequestFailure(fmt.Errorf("profile %d %s: %w", profile.Port, network, err))
 		}
 	}()
 	if p.direct(msg, src, profile) {
@@ -827,6 +825,9 @@ func runIntegrated(planPath, pidPath string) error {
 		return errors.New("invalid profile count")
 	}
 	pol.failures = make(chan error, 1)
+	pol.requestFailures = make(chan error, 1)
+	historyPath := filepath.Join(filepath.Dir(pidPath), "dns-history.json")
+	pol.history.restore(historyPath)
 	slots := make(chan struct{}, 256)
 	var closers []io.Closer
 	defer func() {
@@ -891,9 +892,9 @@ func runIntegrated(planPath, pidPath string) error {
 		return e
 	}
 	defer os.Remove(pidPath)
-	historyPath := filepath.Join(filepath.Dir(pidPath), "dns-history.json")
 	pol.history.publish(historyPath)
-	defer os.Remove(historyPath)
+	// Preserve completed exchanges on clean shutdown and on fail-open.
+	defer pol.history.publish(historyPath)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
 	tick := time.NewTicker(5 * time.Second)
@@ -904,12 +905,25 @@ func runIntegrated(planPath, pidPath string) error {
 		defer t.Stop()
 		refresh = t.C
 	}
+	var nextHealthCheck time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
 		case err := <-pol.failures:
-			return fmt.Errorf("native DNS forwarding failed; restoring original capture: %w", err)
+			return fmt.Errorf("native DNS listener failed; restoring original capture: %w", err)
+		case err := <-pol.requestFailures:
+			if time.Now().Before(nextHealthCheck) {
+				continue
+			}
+			// A refused or timed-out individual query is not proof of a broken relay.
+			// The existing preflight probes run concurrently and each is bounded
+			// to 1.5 seconds, so even two checks fit within the capture lease.
+			if failure := confirmForwardingFailure(func() error { return checkForwarding(p) }); failure != nil {
+				return fmt.Errorf("native DNS forwarding health check failed; restoring original capture: %w", failure)
+			}
+			nextHealthCheck = time.Now().Add(5 * time.Second)
+			log.Printf("native DNS request failed; forwarding health check passed: %v", err)
 		case <-tick.C:
 			if e = arm(); e != nil {
 				return e
