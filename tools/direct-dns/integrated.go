@@ -57,6 +57,7 @@ type policy struct {
 	requestFailures chan error
 	history dnsHistory
 	ipmatch *ipmatchClient
+	native *nativeBypass
 }
 type compiledRule struct {
 	raw     object
@@ -435,7 +436,7 @@ func prepareIntegrated(input, output, planPath, cache string, period time.Durati
 		b, err := json.Marshal(raw)
 		var plan ipMatchPlan
 		if err == nil && json.Unmarshal(b, &plan) == nil && ipPlanHasCandidate(&plan) {
-			plan.Sections = plan.Sections[:ipPlanLastCandidate(&plan)+1]
+			// Keep every section for generation invalidation and source-scope checks.
 			p.IPMatch = &plan
 		}
 		delete(cfg, "__native_ipmatch")
@@ -623,7 +624,9 @@ func (p *policy) forwardWith(profile relayProfile, network string, src netip.Add
 			p.reportRequestFailure(fmt.Errorf("profile %d %s: %w", profile.Port, network, err))
 		}
 	}()
-	if p.direct(msg, src, profile) {
+	// The explicit full-bypass mode uses the ordered matcher for both domain
+	// and IP hits. Retain the old DNS-only path when no full plan is enabled.
+	if p.native == nil && p.direct(msg, src, profile) {
 		event := p.history.begin(profile, network, src, msg, time.Now())
 		response, err = resolve(10*time.Second)
 		p.history.finish(event, response, err)
@@ -633,6 +636,8 @@ func (p *policy) forwardWith(profile relayProfile, network string, src netip.Add
 	if p.plan.IPMatch != nil && (qtype(msg) == 1 || qtype(msg) == 28) {
 		ipEvent = p.history.begin(profile, network, src, msg, time.Now(), true)
 		req := ipMatchRequest{Probe: true, Profile: profile, Source: src, Query: msg}
+		generation := uint64(0)
+		if p.native != nil { generation = p.native.before() }
 		match := check(req)
 		ipEvent.MatchUS = match.MatchUS
 		if match.Probe {
@@ -644,6 +649,10 @@ func (p *policy) forwardWith(profile relayProfile, network string, src netip.Add
 				req.Probe, req.Reply = false, real
 				match = check(req)
 				ipEvent.MatchUS += match.MatchUS
+				if match.Direct && p.native != nil && !p.native.install(generation, profile, src, msg, real, match.Section) {
+					match.Direct = false
+					match.Reason = "transport_bypass_unavailable"
+				}
 				if match.Direct {
 					ipEvent.Outcome, ipEvent.Rule, ipEvent.Reason = "direct", match.Rule, match.Reason
 					ipEvent.IPs = match.IPs
@@ -656,7 +665,11 @@ func (p *policy) forwardWith(profile relayProfile, network string, src netip.Add
 		ipEvent.IPs = match.IPs
 		defer func(){ p.history.finish(ipEvent, response, err) }()
 	}
-	return fallback()
+	response, err = fallback()
+	if p.native != nil && err == nil {
+		p.native.observeFallback(profile, src, msg, response)
+	}
+	return response, err
 }
 const healthName = "nexroute-relay-health.invalid"
 
@@ -848,6 +861,7 @@ func runIntegrated(planPath, pidPath string) error {
 		client, stop := launchIPMatcher(planPath)
 		pol.ipmatch = client
 		defer stop()
+		pol.native = newNativeBypass(p, nftScript)
 	}
 	historyPath := filepath.Join(filepath.Dir(pidPath), "dns-history.json")
 	pol.history.restore(historyPath)
@@ -906,6 +920,10 @@ func runIntegrated(planPath, pidPath string) error {
 	if e = checkForwarding(p); e != nil {
 		return e
 	}
+	if pol.native != nil {
+		pol.native.start()
+		defer pol.native.stop()
+	}
 	if e = arm(); e != nil {
 		return e
 	}
@@ -949,10 +967,12 @@ func runIntegrated(planPath, pidPath string) error {
 			nextHealthCheck = time.Now().Add(5 * time.Second)
 			log.Printf("native DNS request failed; forwarding health check passed: %v", err)
 		case <-tick.C:
+			if pol.native != nil { pol.native.renew() }
 			if e = arm(); e != nil {
 				return e
 			}
 		case <-historyTick.C:
+			if pol.native != nil { pol.native.checkGeneration() }
 			pol.history.publishIfNeeded(historyPath)
 		}
 	}

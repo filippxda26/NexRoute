@@ -35,7 +35,8 @@ function availability() {
 }
 
 function candidate(rule) {
-    if (rule.ip_cidr != null || rule.rule_set != null)
+    if (rule.ip_cidr != null || rule.rule_set != null || rule.domain != null ||
+        rule.domain_suffix != null || rule.domain_keyword != null || rule.domain_regex != null)
         return true;
     for (let child in rule.rules ?? [])
         if (candidate(child))
@@ -146,6 +147,7 @@ function remove_routes() {
 }
 
 function disarm() {
+    exec.ok([ "nft", "flush", "set", "inet", constants.NFT_TABLE_NAME, "direct_transport_active" ]);
     exec.ok([ "nft", "flush", "set", "inet", constants.NFT_TABLE_NAME, "direct_dns_active" ]);
 }
 

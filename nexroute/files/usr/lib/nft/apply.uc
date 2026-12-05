@@ -165,6 +165,7 @@ function add_base(settings, excluded_router, excluded, native_dns) {
     add_excluded_returns("dns_redirect", excluded);
     if (native_dns) {
         add_set("direct_dns_active", "{ type inet_proto; flags timeout; timeout 15s; }");
+        add_set("direct_transport_active", "{ type inet_proto; flags timeout; timeout 15s; }");
         add_chain("direct_dns_client", "{ }");
         add_chain("direct_dns_system", "{ }");
         add_chain("direct_dns_profiles", "{ }");
@@ -194,6 +195,11 @@ function add_base(settings, excluded_router, excluded, native_dns) {
     add_rule("mangle", [ "iifname", "@" + INTERFACES, "meta", "l4proto", "{ tcp, udp }", "th", "dport", "53", "return" ]);
     add_rule("mangle", [ "iifname", "@" + INTERFACES, "ip", "daddr", "@" + LOCAL4, "return" ]);
     add_rule("mangle", [ "iifname", "@" + INTERFACES, "ip6", "daddr", "@" + LOCAL6, "return" ]);
+    // Keep an existing flow on the direct path even after the DNS TTL expires.
+    // The mask excludes flows held by either sing-box inbound.
+    add_rule("mangle", [ "iifname", "@" + INTERFACES, "ct", "direction", "original",
+        "ct", "state", "{ new, established }", "ct", "mark", "&", "0x54000000", "==", constants.NFT_DIRECT_CT_MARK,
+        "meta", "l4proto", "{ tcp, udp }", "counter", "accept" ]);
     add_rule("mangle", [ "jump", "priority_rules" ]);
     for (let pair in [ [ "ip", FAKEIP4 ], [ "ip6", FAKEIP6 ] ])
         for (let proto in [ "tcp", "udp" ])
@@ -221,6 +227,9 @@ function add_base(settings, excluded_router, excluded, native_dns) {
     add_rule("mangle_output", [ "meta", "mark", "&", OUTBOUND_MARK, "==", OUTBOUND_MARK, "counter", "return" ]);
     // The resolver's own upstream queries never go through a section.
     add_rule("mangle_output", [ "meta", "l4proto", "{ tcp, udp }", "th", "dport", "53", "return" ]);
+    add_rule("mangle_output", [ "ct", "direction", "original", "ct", "state", "{ new, established }",
+        "ct", "mark", "&", "0x54000000", "==", constants.NFT_DIRECT_CT_MARK,
+        "meta", "l4proto", "{ tcp, udp }", "counter", "accept" ]);
     add_rule("mangle_output", [ "jump", "priority_output_rules" ]);
 }
 
@@ -313,10 +322,39 @@ function add_fully_routed_rules(m) {
                 add_section_priority_rule("priority_output_rules", m, section_rule(m, family, transport(proto), false, ROUTER_MARK));
 }
 
+// Separate per-section, per-family timeout sets. The relay installs only
+// verified DNS answers; preceding priority rules are never skipped.
+function add_dynamic_direct_rules(m) {
+    if (!m.dynamic_direct)
+        return;
+    let s = m.sets;
+    for (let family in [ 4, 6 ]) {
+        let ip = family == 6 ? "ip6" : "ip";
+        let addr = family == 6 ? "ipv6_addr" : "ipv4_addr";
+        let suffix = "" + family;
+        let gate = [ "meta", "l4proto", "@direct_transport_active" ];
+        let definitions = [
+            [ s["dns" + suffix], addr + " . " + addr, [ ip, "saddr", ".", ip, "daddr" ] ],
+            [ s["dns_mac" + suffix], "ether_addr . " + addr, [ "ether", "saddr", ".", ip, "daddr" ] ],
+            [ s["dns_srcmac" + suffix], "ether_addr . " + addr + " . " + addr, [ "ether", "saddr", ".", ip, "saddr", ".", ip, "daddr" ] ]
+        ];
+        for (let d in definitions) {
+            add_set(d[0], "{ type " + d[1] + "; flags timeout; size 4096; }");
+            add_section_priority_rule("priority_rules", m, [ "iifname", "@" + INTERFACES,
+                ...section_rule(m, family, [ ...gate, ...d[2], "@" + d[0] ], false, FAKEIP_MARK) ]);
+        }
+        let system = s["dns_sys" + suffix];
+        add_set(system, "{ type " + addr + "; flags timeout; size 4096; }");
+        add_section_priority_rule("priority_output_rules", m,
+            section_rule(m, family, [ ...gate, ip, "daddr", "@" + system ], false, ROUTER_MARK));
+    }
+}
+
 function add_section_rules(m) {
     let s = m.sets;
     create_section_sets(m);
     add_fully_routed_rules(m);
+    add_dynamic_direct_rules(m);
 
     let port = (proto) => [ proto, "dport", "@" + s.ports ];
     if (m.needs_subnet_sets && !m.needs_port_set)

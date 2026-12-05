@@ -571,4 +571,20 @@ t.test("Direct IP conditions leave IPv4 and IPv6 packets outside TProxy", () => 
     has(lines, T + "priority_rules iifname @nexroute_interfaces ip6 daddr != @localv6 ip6 daddr != 2001:2::/112 ip6 daddr @nexroute_rule_native_direct_subnets6 counter accept");
 });
 
+t.test("domain-only full Direct gets client-scoped timeout sets at section priority", () => {
+    let lines = script_lines({ section: [
+        { ".name": "earlier", action: "block", destinations: "8.8.8.8" },
+        { ".name": "domains", action: "direct", direct_ipmatch: "1", destinations: "example.com" },
+        { ".name": "later", action: "block", destinations: "1.1.1.1" }
+    ] });
+    has(lines, "add set inet NexRouteTable nexroute_rule_domains_dns4 { type ipv4_addr . ipv4_addr; flags timeout; size 4096; }");
+    has(lines, "add set inet NexRouteTable nexroute_rule_domains_dns_mac6 { type ether_addr . ipv6_addr; flags timeout; size 4096; }");
+    let dynamic = T + "priority_rules iifname @nexroute_interfaces ip daddr != @localv4 ip daddr != 198.18.0.0/16 meta l4proto @direct_transport_active ip saddr . ip daddr @nexroute_rule_domains_dns4 counter accept";
+    has(lines, dynamic);
+    before(lines, T + "priority_rules iifname @nexroute_interfaces ip daddr != @localv4 ip daddr @nexroute_rule_earlier_subnets meta mark set 0x04000000 counter accept", dynamic, "earlier IP rules keep priority");
+    before(lines, dynamic, T + "priority_rules iifname @nexroute_interfaces ip daddr != @localv4 ip daddr @nexroute_rule_later_subnets meta mark set 0x04000000 counter accept", "Direct before later rules");
+    let off = script_lines({ section: [ { ".name": "domains", action: "direct", direct_ipmatch: "0", destinations: "example.com" } ] });
+    lacks(off, "nexroute_rule_domains_dns4");
+});
+
 t.done();

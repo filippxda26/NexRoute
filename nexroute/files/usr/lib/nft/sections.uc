@@ -24,7 +24,11 @@ const SET_SUFFIXES = {
     sources: "_sources",
     sources6: "_sources6",
     fully_sources: "_fully_sources",
-    fully_sources6: "_fully_sources6"
+    fully_sources6: "_fully_sources6",
+    dns4: "_dns4", dns6: "_dns6",
+    dns_mac4: "_dns_mac4", dns_mac6: "_dns_mac6",
+    dns_srcmac4: "_dns_srcmac4", dns_srcmac6: "_dns_srcmac6",
+    dns_sys4: "_dns_sys4", dns_sys6: "_dns_sys6"
 };
 
 function section_name(section) {
@@ -100,7 +104,8 @@ function matchers(section) {
         subnet_tags: tags,
         sources: sources,
         fully: fully,
-        needed: action != "" && (fully.selected || ip_matchers || port_only),
+        dynamic_direct: connections.direct_ipmatch_enabled(section),
+        needed: action != "" && (fully.selected || ip_matchers || port_only || connections.direct_ipmatch_enabled(section)),
         needs_subnet_sets: ip_matchers,
         needs_port_set: ports != "" && (ip_matchers || port_only),
         needs_ip_port_sets: length(tags) > 0,

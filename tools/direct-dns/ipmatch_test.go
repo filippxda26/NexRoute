@@ -296,3 +296,16 @@ func BenchmarkIPMatchForward(b *testing.B){
 		})
 	}
 }
+
+func TestIPMatchDomainFullBypass(t *testing.T) {
+	d := ipTestSection("domains", "direct", object{"domain_suffix": "example.test"})
+	d.DNS = []object{{"domain_suffix": "example.test", "action": "route", "server": "dnsmasq-server"}}
+	m := ipTestMatcher(t, ipTestPlan(d))
+	if !m.decision(ipTestRequest("example.test", 1)).Probe { t.Fatal("domain-only plan not captured") }
+	out := m.decision(ipTestRequest("example.test", 1, "8.8.8.8"))
+	if !out.Direct || out.Section != "domains" { t.Fatal(out) }
+	if m.decision(ipTestRequest("other.test", 1, "8.8.8.8")).Direct { t.Fatal("unmatched name accepted") }
+	earlier := ipTestSection("block", "block", object{"ip_cidr": "8.8.8.0/24"})
+	m = ipTestMatcher(t, ipTestPlan(earlier, d))
+	if m.decision(ipTestRequest("example.test", 1, "8.8.8.8")).Direct { t.Fatal("earlier IP block bypassed") }
+}
