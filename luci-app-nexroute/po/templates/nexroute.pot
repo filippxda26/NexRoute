@@ -4225,3 +4225,6 @@ msgstr ""
 
 msgid "FakeIP answer"
 msgstr ""
+
+msgid "IP matcher and relay versions are incompatible."
+msgstr ""

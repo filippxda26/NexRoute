@@ -23,6 +23,7 @@ import (
 
 const ipmatchBinary = "/usr/bin/nexroute-direct-dns-ipmatch"
 const ipmatchProtocol = 1
+func printlnProtocolVersion(){fmt.Println(ipmatchProtocol)}
 const maxIPMatchMessage = 256 << 10
 const maxIPPrefixes = 500000
 
@@ -212,22 +213,27 @@ func ipRuleObjects(p *ipMatchPlan, visit func(object)) {
 	for _,o:=range p.Guard{walk(o)}
 	for _,s:=range p.Sections{for _,o:=range s.DNS{walk(o)};for _,o:=range s.Route{walk(o)}}
 }
-func ipPlanHasCandidate(p *ipMatchPlan)bool {
-	if p==nil||p.Version!=ipmatchProtocol{return false}
+func ipPlanHasCandidate(p *ipMatchPlan)bool {return ipPlanLastCandidate(p)>=0}
+func ipPlanLastCandidate(p *ipMatchPlan)int {
+	if p==nil||p.Version!=ipmatchProtocol{return -1}
 	var possible func(object)bool
 	possible=func(o object)bool{
 		if o["ip_cidr"]!=nil||o["rule_set"]!=nil{return true}
 		for _,c:=range objects(o["rules"]){if possible(c){return true}}
 		return false
 	}
-	for _,s:=range p.Sections{if s.Action=="direct"{for _,o:=range s.Route{if possible(o){return true}}}}
-	return false
+	for i:=len(p.Sections)-1;i>=0;i--{s:=p.Sections[i];if s.Action=="direct"{for _,o:=range s.Route{if possible(o){return i}}}}
+	return -1
 }
 func newIPMatcher(p relayPlan) (*ipMatcher,error) {
 	if !ipPlanHasCandidate(p.IPMatch){return nil,errors.New("no IP candidate")}
 	m:=&ipMatcher{plan:p.IPMatch,paths:map[string]string{}}
-	for tag,path:=range p.Sets{m.paths[tag]=path}
-	for tag,path:=range p.CoreSets{m.paths[tag]=path}
+	ipRuleObjects(m.plan,func(o object){
+		for _,tag:=range stringsOf(o["rule_set"]){
+			if path:=p.Sets[tag];path!=""{m.paths[tag]=path}
+			if path:=p.CoreSets[tag];path!=""{m.paths[tag]=path}
+		}
+	})
 	if len(m.paths)>4096{return nil,errors.New("too many sets")}
 	for _,r:=range m.plan.Guard{m.guard=append(m.guard,compileIPRule(r,true))}
 	for _,s:=range m.plan.Sections{
@@ -245,7 +251,11 @@ func (m *ipMatcher) refresh(ctx context.Context, cache string) {
 	old:=m.sets.Load()
 	next:=&ipSetSnapshot{sets:make(map[string]ipSet,len(m.paths))}
 	total:=0
-	for tag,path:=range m.paths{
+	tags:=make([]string,0,len(m.paths))
+	for tag:=range m.paths{tags=append(tags,tag)}
+	sort.Strings(tags)
+	for _,tag:=range tags{
+		path:=m.paths[tag]
 		if ctx.Err()!=nil{return}
 		f,e:=os.Open(path);if e!=nil{continue}
 		info,e:=f.Stat();if e!=nil||!info.Mode().IsRegular(){f.Close();continue}
@@ -473,7 +483,7 @@ func ipValidTail(b []byte,off int)bool{
 	default:return false
 	}
 }
-type ipmatchClient struct{ socket string; binary os.FileInfo }
+type ipmatchClient struct{ socket, binaryPath string; binary os.FileInfo }
 func launchIPMatcher(planPath string)(*ipmatchClient,func()){
 	info,e:=os.Stat(ipmatchBinary)
 	if e!=nil||!info.Mode().IsRegular()||info.Mode().Perm()&0111==0{return nil,func(){}}
@@ -485,12 +495,12 @@ func launchIPMatcher(planPath string)(*ipmatchClient,func()){
 	if cmd.Start()!=nil{return nil,func(){}}
 	done:=make(chan struct{})
 	go func(){cmd.Wait();close(done)}()
-	return &ipmatchClient{socket:socket,binary:info},func(){cmd.Process.Kill();<-done;os.Remove(socket)}
+	return &ipmatchClient{socket:socket,binaryPath:ipmatchBinary,binary:info},func(){cmd.Process.Kill();<-done;os.Remove(socket)}
 }
 func (c *ipmatchClient) check(req ipMatchRequest)ipMatchResult{
 	fail:=ipMatchResult{Reason:"ipmatch_unavailable"}
 	if c==nil{return fail}
-	info,e:=os.Stat(ipmatchBinary)
+	info,e:=os.Stat(c.binaryPath)
 	if e!=nil||!sameSetFile(c.binary,info){return fail}
 	conn,e:=net.DialTimeout("unix",c.socket,50*time.Millisecond)
 	if e!=nil{return fail}

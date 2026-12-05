@@ -435,6 +435,7 @@ func prepareIntegrated(input, output, planPath, cache string, period time.Durati
 		b, err := json.Marshal(raw)
 		var plan ipMatchPlan
 		if err == nil && json.Unmarshal(b, &plan) == nil && ipPlanHasCandidate(&plan) {
+			plan.Sections = plan.Sections[:ipPlanLastCandidate(&plan)+1]
 			p.IPMatch = &plan
 		}
 		delete(cfg, "__native_ipmatch")
@@ -591,7 +592,26 @@ func prepareIntegrated(input, output, planPath, cache string, period time.Durati
 	}
 	return jsonFile(planPath, p)
 }
-func (p *policy) forward(profile relayProfile, network string, src netip.Addr, msg []byte) (response []byte, err error) {
+func (p *policy) forward(profile relayProfile, network string, src netip.Addr, msg []byte) ([]byte, error) {
+	return p.forwardWith(profile, network, src, msg,
+		func(timeout time.Duration) ([]byte,error) {
+			return exchangeModeTimeout(network, "127.0.0.1:53", netip.Addr{}, relayMark, msg, false, timeout)
+		},
+		func() ([]byte,error) {
+			src := src.Unmap()
+			host := "127.0.0.1"
+			if src.Is6() {
+				host = "::1"
+				if src.IsLinkLocalUnicast() { src=src.WithZone("lo") } else { src=src.WithZone("") }
+			}
+			return exchangeMode(network,net.JoinHostPort(host,fmt.Sprint(profile.Backend)),src,relayMark,msg,true)
+		}, p.ipmatch.check)
+}
+
+// The marked resolver and transparent fallback stay owned by the relay.
+// Dependencies permit genuine loopback DNS exchange tests without nft privileges.
+func (p *policy) forwardWith(profile relayProfile, network string, src netip.Addr, msg []byte,
+	resolve func(time.Duration)([]byte,error), fallback func()([]byte,error), check func(ipMatchRequest)ipMatchResult) (response []byte, err error) {
 	defer func() {
 		if err != nil {
 			p.reportRequestFailure(fmt.Errorf("profile %d %s: %w", profile.Port, network, err))
@@ -599,7 +619,7 @@ func (p *policy) forward(profile relayProfile, network string, src netip.Addr, m
 	}()
 	if p.direct(msg, src, profile) {
 		event := p.history.begin(profile, network, src, msg, time.Now())
-		response, err = exchange(network, "127.0.0.1:53", netip.Addr{}, relayMark, msg)
+		response, err = resolve(10*time.Second)
 		p.history.finish(event, response, err)
 		return response, err
 	}
@@ -607,16 +627,16 @@ func (p *policy) forward(profile relayProfile, network string, src netip.Addr, m
 	if p.plan.IPMatch != nil && (qtype(msg) == 1 || qtype(msg) == 28) {
 		ipEvent = p.history.begin(profile, network, src, msg, time.Now(), true)
 		req := ipMatchRequest{Probe: true, Profile: profile, Source: src, Query: msg}
-		match := p.ipmatch.check(req)
+		match := check(req)
 		ipEvent.MatchUS = match.MatchUS
 		if match.Probe {
 			ipEvent.ResolutionAttempted = true
 			start := time.Now()
-			real, probeErr := exchangeModeTimeout(network, "127.0.0.1:53", netip.Addr{}, relayMark, msg, false, 1500*time.Millisecond)
+			real, probeErr := resolve(1500*time.Millisecond)
 			ipEvent.ResolveMS = time.Since(start).Milliseconds()
 			if probeErr == nil {
 				req.Probe, req.Reply = false, real
-				match = p.ipmatch.check(req)
+				match = check(req)
 				ipEvent.MatchUS += match.MatchUS
 				if match.Direct {
 					ipEvent.Outcome, ipEvent.Rule, ipEvent.Reason = "direct", match.Rule, match.Reason
@@ -630,17 +650,7 @@ func (p *policy) forward(profile relayProfile, network string, src netip.Addr, m
 		ipEvent.IPs = match.IPs
 		defer func(){ p.history.finish(ipEvent, response, err) }()
 	}
-	src = src.Unmap()
-	host := "127.0.0.1"
-	if src.Is6() {
-		host = "::1"
-		if src.IsLinkLocalUnicast() {
-			src = src.WithZone("lo")
-		} else {
-			src = src.WithZone("")
-		}
-	}
-	return exchangeMode(network, net.JoinHostPort(host, fmt.Sprint(profile.Backend)), src, relayMark, msg, true)
+	return fallback()
 }
 const healthName = "nexroute-relay-health.invalid"
 
@@ -806,7 +816,20 @@ func runIntegrated(planPath, pidPath string) error {
 	if e = json.Unmarshal(b, &p); e != nil {
 		return e
 	}
-	pol, e := makePolicy(p)
+	domainPlan := p
+	if p.IPMatch != nil {
+		domainPlan.Sets, domainPlan.CoreSets = map[string]string{}, map[string]string{}
+		last := -1
+		for i,r := range p.Rules { if r["__native_direct"]==true { last=i } }
+		for i,r := range p.Rules {
+			if i>last {break}
+			for _,tag:=range stringsOf(r["rule_set"]){
+				if path:=p.Sets[tag];path!=""{domainPlan.Sets[tag]=path}
+				if path:=p.CoreSets[tag];path!=""{domainPlan.CoreSets[tag]=path}
+			}
+		}
+	}
+	pol, e := makePolicy(domainPlan)
 	if e != nil {
 		return e
 	}
@@ -895,7 +918,7 @@ func runIntegrated(planPath, pidPath string) error {
 	defer tick.Stop()
 	historyTick := time.NewTicker(500 * time.Millisecond)
 	defer historyTick.Stop()
-	if len(p.CoreSets) > 0 {
+	if len(pol.plan.CoreSets) > 0 {
 		// Decompilation and file polling must never block the nft capture lease
 		// or the DNS health-check loop.
 		go pol.watchCoreSets(ctx, filepath.Join(filepath.Dir(planPath), "cache"))
@@ -929,6 +952,7 @@ func runIntegrated(planPath, pidPath string) error {
 	}
 }
 func integratedMain(args []string) error {
+	if len(args)==1 && args[0]=="ipmatch-version" { printlnProtocolVersion(); return nil }
 	if len(args) == 7 && args[0] == "prepare" {
 		period := time.Duration(0)
 		if args[5] != "off" {

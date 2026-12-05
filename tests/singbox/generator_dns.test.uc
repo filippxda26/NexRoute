@@ -481,4 +481,27 @@ t.test("quality DNS probes address individual real transports only on the privat
     t.eq(length(filter(build(data).dns.rules, (r) => type(r.domain) == "string" && match(r.domain, /^nexroute-quality-/))), 0);
 });
 
+t.test("IPMatch exports ordered sections including IP-only rules without changing core DNS", () => {
+    let sections = [
+        { ".name": "block", action: "block", destinations: "192.0.2.0/25" },
+        { ".name": "direct", action: "direct", destinations: "192.0.2.0/24\n2001:db8:1::/48" },
+        { ".name": "proxy", action: "connection", fully_routed_ips: [ "192.168.1.5/32" ],
+            outbound_jsons: [ "{\"type\":\"direct\",\"tag\":\"fixture\"}" ] }
+    ];
+    fixture.seed({ settings: { ...DNS, direct_dns_ipmatch: "0", static_hosts_text: "192.0.2.1 pinned.example" }, section: sections });
+    let off = { service_address: "127.0.0.1", native_direct_rules: [], native_ipmatch: {} };
+    let baseline = generator.build(off);
+    t.eq(off.native_ipmatch, {});
+    fixture.seed({ settings: { ...DNS, direct_dns_ipmatch: "1", static_hosts_text: "192.0.2.1 pinned.example" }, section: sections });
+    let on = { service_address: "127.0.0.1", native_direct_rules: [], native_ipmatch: {} };
+    let config = generator.build(on);
+    t.eq(config, baseline, "the native plan is not a new core policy");
+    t.eq(on.native_ipmatch.Version, 1);
+    t.eq(map(on.native_ipmatch.Sections, (s) => s.Name), [ "block", "direct", "proxy" ]);
+    t.eq(length(on.native_ipmatch.Sections[0].DNS), 0);
+    t.ok(length(filter(on.native_ipmatch.Sections[0].Route, (r) => q.has(r.ip_cidr, "192.0.2.0/25"))) > 0);
+    t.ok(length(filter(on.native_ipmatch.Sections[1].Route, (r) => q.has(r.ip_cidr, "2001:db8:1::/48"))) > 0);
+    t.ok(length(filter(on.native_ipmatch.Guard, (r) => r.server == "hosts-server")) > 0);
+});
+
 t.done();

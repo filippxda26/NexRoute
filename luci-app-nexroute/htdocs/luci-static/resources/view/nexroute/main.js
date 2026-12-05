@@ -30627,6 +30627,8 @@ function addDnsOptions(section2) {
         status = _("IP matcher not installed; normal Direct DNS remains available.");
       } else if (!result.data.relay) {
         status = _("Native Direct DNS relay is not installed.");
+      } else if (!result.data.compatible) {
+        status = _("IP matcher and relay versions are incompatible.");
       } else {
         status = _("IP matcher available; apply settings to activate.");
       }

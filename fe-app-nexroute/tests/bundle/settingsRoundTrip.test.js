@@ -380,6 +380,8 @@ it('defaults to Google and keeps extended quality diagnostics opt-in', () => {
     'https://www.gstatic.com/generate_204',
   );
   expect(option('connection_quality_extended').default).toBe('0');
+  expect(option('direct_dns_ipmatch').default).toBe('0');
+  expect(option('direct_dns_ipmatch').rmempty).toBe(false);
   expect(
     harness.uci.get('nexroute', 'settings', 'connection_quality_extended'),
   ).toBe('0');

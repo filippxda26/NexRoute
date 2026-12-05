@@ -132,7 +132,11 @@ export function addDnsOptions(section: CBISection) {
   o.default = '0';
   o.rmempty = false;
   o.load = async function (sectionId: string) {
-    const result = await callBaseMethod<{ installed: boolean; relay: boolean }>(
+    const result = await callBaseMethod<{
+      installed: boolean;
+      relay: boolean;
+      compatible: boolean;
+    }>(
       NexRoute.AvailableMethods.DIRECT_DNS_IPMATCH_STATUS,
       [],
       '/usr/bin/nexroute',
@@ -146,6 +150,8 @@ export function addDnsOptions(section: CBISection) {
         );
       } else if (!result.data.relay) {
         status = _('Native Direct DNS relay is not installed.');
+      } else if (!result.data.compatible) {
+        status = _('IP matcher and relay versions are incompatible.');
       } else {
         status = _('IP matcher available; apply settings to activate.');
       }

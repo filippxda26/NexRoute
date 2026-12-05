@@ -26,14 +26,56 @@ function executable(path) {
 }
 
 function availability() {
-    return { installed: executable(IPMATCH), relay: executable(BIN) };
+    let installed = executable(IPMATCH);
+    let relay = executable(BIN);
+    let compatible = installed && relay &&
+        trim(exec.output([ IPMATCH, "--protocol-version" ]) ?? "") == "1" &&
+        trim(exec.output([ BIN, "integrated", "ipmatch-version" ]) ?? "") == "1";
+    return { installed, relay, compatible };
+}
+
+function candidate(rule) {
+    if (rule.ip_cidr != null || rule.rule_set != null)
+        return true;
+    for (let child in rule.rules ?? [])
+        if (candidate(child))
+            return true;
+    return false;
+}
+
+function has_ip_candidate(plan) {
+    if (plan?.Version != 1)
+        return false;
+    for (let section in plan.Sections ?? [])
+        if (section.Action == "direct")
+            for (let rule in section.Route ?? [])
+                if (candidate(rule))
+                    return true;
+    return false;
+}
+
+function stage(config, interval) {
+    let input = DIR + "/input.json";
+    let output = DIR + "/core.json";
+    if (!common.write_file_atomic(input, sprintf("%J\n", config)))
+        return { error: "Cannot stage the native Direct DNS input" };
+    let result = exec.combined([ BIN, "integrated", "prepare", input, output, PENDING, DIR + "/cache",
+        interval, state.ipv6_enabled() ? "1" : "0" ]);
+    fs.unlink(input);
+    let generated = fs.readfile(output);
+    fs.unlink(output);
+    if (result.status != 0 || generated == null || fs.stat(PENDING) == null) {
+        fs.unlink(PENDING);
+        return { error: "Failed to prepare native Direct DNS: " + trim(result.output ?? "") };
+    }
+    return { text: generated + "\n" };
 }
 
 function prepare(text, settings, direct_rules, ipmatch) {
     fs.unlink(PENDING);
     // The generator has already applied the per-section setting and global default.
     let ip_enabled = common.bool_option(settings, "direct_dns_ipmatch", false) &&
-        executable(IPMATCH) && executable(BIN) && ipmatch?.Version == 1;
+        has_ip_candidate(ipmatch) && availability().compatible;
     if (length(direct_rules ?? []) == 0 && !ip_enabled)
         return text;
     let config = common.parse_json(text);
@@ -56,22 +98,19 @@ function prepare(text, settings, direct_rules, ipmatch) {
         die("Native Direct DNS requires the conntrack package");
     if (!common.ensure_dir(DIR) || !fs.chmod(DIR, 0700))
         die("Cannot create the native Direct DNS runtime directory");
-    let input = DIR + "/input.json";
-    let output = DIR + "/core.json";
-    if (!common.write_file_atomic(input, sprintf("%J\n", config)))
-        die("Cannot stage the native Direct DNS input");
     let interval = common.bool_option(settings, "list_update_enabled", true)
         ? common.option(settings, "update_interval", "1d") : "off";
-    let result = exec.combined([ BIN, "integrated", "prepare", input, output, PENDING, DIR + "/cache",
-        interval, state.ipv6_enabled() ? "1" : "0" ]);
-    fs.unlink(input);
-    let generated = fs.readfile(output);
-    fs.unlink(output);
-    if (result.status != 0 || generated == null || fs.stat(PENDING) == null) {
-        fs.unlink(PENDING);
-        die("Failed to prepare native Direct DNS: " + trim(result.output ?? ""));
+    let result = stage(config, interval);
+    if (result.text == null && ip_enabled) {
+        exec.log("warn", "IP matcher unavailable; preserving domain Direct DNS: " + result.error);
+        if (!scoped)
+            return text;
+        delete config.__native_ipmatch;
+        result = stage(config, interval);
     }
-    return generated + "\n";
+    if (result.text == null)
+        die(result.error);
+    return result.text;
 }
 
 function active() {
