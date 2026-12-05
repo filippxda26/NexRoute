@@ -195,9 +195,6 @@ export function createSectionContent(section: CBISection) {
     form.Flag,
     'direct_dns_native',
     _('Native Direct DNS'),
-    _(
-      'Resolve matching Direct domains before sing-box. Requires the separately installed nexroute-direct-dns helper; unsupported rule sets stay in the core.',
-    ),
   );
   o.default = '0';
   o.load = function (section_id: string) {
@@ -218,7 +215,7 @@ export function createSectionContent(section: CBISection) {
   o.modalonly = true;
 
   const ipmatchDescription = _(
-    'Check real DNS answers against IP-CIDR and supported IP rule sets of this Direct section before sing-box. The compact NexRoute APK includes the required DNS components. Unsupported rules stay in the core.',
+    'Use the system DNS of the router for matching Direct domains or when all returned IP addresses match supported IP rules of this section, depending on the enabled options. Unsupported rules and ambiguous responses are handled by sing-box. The compact NexRoute APK includes both DNS components; split packages require separate installation.',
   );
   o = section.taboption(
     'settings',

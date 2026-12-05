@@ -4116,10 +4116,6 @@ msgstr ""
 msgid "Native Direct DNS"
 msgstr ""
 
-#: fe-app-nexroute/src/nexroute/tabs/sections/form.ts
-msgid "Resolve matching Direct domains before sing-box. Requires the separately installed nexroute-direct-dns helper; unsupported rule sets stay in the core."
-msgstr ""
-
 #: fe-app-nexroute/src/nexroute/tabs/monitoring/initController.ts
 msgid "Direct (system DNS)"
 msgstr ""
@@ -4142,7 +4138,8 @@ msgstr ""
 msgid "Direct DNS IP rule checking"
 msgstr ""
 
-msgid "Check real DNS answers against IP-CIDR and supported IP rule sets of this Direct section before sing-box. The compact NexRoute APK includes the required DNS components. Unsupported rules stay in the core."
+#: fe-app-nexroute/src/nexroute/tabs/sections/form.ts
+msgid "Use the system DNS of the router for matching Direct domains or when all returned IP addresses match supported IP rules of this section, depending on the enabled options. Unsupported rules and ambiguous responses are handled by sing-box. The compact NexRoute APK includes both DNS components; split packages require separate installation."
 msgstr ""
 
 msgid "IP matcher available; apply settings to activate."
