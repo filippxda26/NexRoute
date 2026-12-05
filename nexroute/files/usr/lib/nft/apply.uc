@@ -371,7 +371,7 @@ function build() {
 
     let excluded = connections.excluded_devices(settings);
     let native_dns = length(filter(sections, (section) =>
-        connections.direct_dns_ipmatch_enabled(section) || connections.native_direct_dns_enabled(section, settings))) > 0;
+        connections.direct_ipmatch_enabled(section) || connections.native_direct_dns_enabled(section, settings))) > 0;
     let kept = [];
     for (let entry in planned.sections)
         push(kept, ...nft_sections.provider_sets(entry.matchers));

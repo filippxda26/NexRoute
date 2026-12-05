@@ -118,6 +118,27 @@ t.test("native Direct DNS section overrides control both nftables capture paths"
     lacks(lines, "jump direct_dns_");
 });
 
+t.test("Direct IPMatch enables both DNS capture paths and honors legacy opt-ins", () => {
+    for (let mode in [
+        { direct_ipmatch: "1", expected: true },
+        { direct_dns_ipmatch: "1", expected: true },
+        { direct_ipmatch: "0", direct_dns_ipmatch: "1", expected: false },
+        { direct_ipmatch: "0", expected: false }
+    ]) {
+        let expected = mode.expected;
+        delete mode.expected;
+        let lines = script_lines({ settings: { direct_dns_native: "0" }, section: [
+            { ".name": "ipmatch", action: "direct", destinations: "192.0.2.0/24", ...mode }
+        ] });
+        for (let line in [
+            "add set inet NexRouteTable direct_dns_active { type inet_proto; flags timeout; timeout 15s; }",
+            T + "dns_redirect iifname @nexroute_interfaces meta l4proto { tcp, udp } th dport 53 jump direct_dns_client",
+            T + "system_dns_redirect ip daddr 127.0.0.1 udp dport 53 jump direct_dns_system"
+        ])
+            t.eq(index(lines, line) >= 0, expected, line);
+    }
+});
+
 t.test("a flow handed to sing-box stays captured whatever the sets hold, and a pause holds back what goes to it", () => {
     let lines = script_lines({ settings: { routing_excluded_ips: "192.168.1.50 @system" } });
     let held = (mark) => "ct direction original ct mark & " + mark + " == " + mark + " meta mark set " + mark + " counter accept";
