@@ -3086,8 +3086,5 @@ msgstr "Получен FakeIP"
 msgid "IP matcher and relay versions are incompatible."
 msgstr "Версии компонента IP-проверки и ретранслятора несовместимы."
 
-msgid "Direct (native)"
-msgstr "Напрямую (nftables)"
-
 msgid "Native transport bypass unavailable"
 msgstr "Полный обход соединения недоступен"

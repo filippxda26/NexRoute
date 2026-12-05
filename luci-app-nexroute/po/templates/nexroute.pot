@@ -4221,9 +4221,5 @@ msgid "IP matcher and relay versions are incompatible."
 msgstr ""
 
 #: fe-app-nexroute/src/nexroute/tabs/monitoring/initController.ts
-msgid "Direct (native)"
-msgstr ""
-
-#: fe-app-nexroute/src/nexroute/tabs/monitoring/initController.ts
 msgid "Native transport bypass unavailable"
 msgstr ""

@@ -279,8 +279,8 @@ function section_rule(m, family, match_args, match_source, mark) {
     return args;
 }
 
-// Only an explicitly opted-in Direct section may label a flow for native
-// monitoring and route retention. Ordinary Direct/Bypass rules are unchanged.
+// Only an explicitly opted-in Direct section may label a flow for route
+// retention. Ordinary Direct/Bypass rules are unchanged.
 function add_section_priority_rule(chain, m, args) {
     if (m.action == "bypass" && m.dynamic_direct)
         add_rule(chain, [ ...slice(args, 0, length(args) - 2), "ct", "state", "{ new, established, related }",

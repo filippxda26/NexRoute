@@ -23,22 +23,7 @@ export interface DirectDnsEvent {
   resolution_attempted?: boolean;
 }
 
-export interface NativeDirectFlow {
-  id: string;
-  sourceIP: string;
-  destinationIP: string;
-  sourcePort: string;
-  destinationPort: string;
-  network: 'tcp' | 'udp';
-  upload?: number;
-  download?: number;
-}
-
 export interface DirectDnsSnapshot {
-  nativeDirect?: {
-    ipv4?: NativeDirectFlow[] | null;
-    ipv6?: NativeDirectFlow[] | null;
-  };
   events?: DirectDnsEvent[];
   active?: DirectDnsEvent[];
   coreLogs?: string[];

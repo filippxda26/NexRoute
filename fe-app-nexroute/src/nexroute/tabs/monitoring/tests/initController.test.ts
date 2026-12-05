@@ -818,9 +818,9 @@ describe('Native Direct DNS active monitoring', () => {
   });
 });
 
-describe('Native Direct transport monitoring', () => {
-  it('keeps native flows separate from Clash, excludes close actions, and records observed closure', async () => {
-    answerWith(connection('proxy', { chains: ['proxy'] }));
+describe('Native transport is not monitored', () => {
+  it('ignores legacy conntrack snapshots in active and closed views', async () => {
+    answerWith(connection('a'));
     const flow = {
       id: '42',
       sourceIP: '192.168.1.101',
@@ -828,8 +828,6 @@ describe('Native Direct transport monitoring', () => {
       sourcePort: '54321',
       destinationPort: '443',
       network: 'tcp',
-      upload: 100,
-      download: 200,
     };
     mocks.directDnsHistory.mockResolvedValue({
       success: true,
@@ -837,11 +835,9 @@ describe('Native Direct transport monitoring', () => {
     });
     await openMonitoring();
     choose('monitoring-route-filter', 'direct-out');
-    expect(hosts()).toEqual(['85.175.96.254']);
+    expect(hosts()).toEqual(['a.example.com']);
     expect(activeCount()).toBe('1');
-    expect(byId('monitoring-close-all').disabled).toBe(true);
-    await vi.advanceTimersByTimeAsync(2000);
-    expect(hosts()).toEqual(['85.175.96.254']);
+    answerWith();
     mocks.directDnsHistory.mockResolvedValue({
       success: true,
       data: { nativeDirect: { ipv4: [], ipv6: [] } },
@@ -849,6 +845,6 @@ describe('Native Direct transport monitoring', () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(activeCount()).toBe('0');
     showTab('monitoring-tab-closed');
-    expect(hosts()).toEqual(['85.175.96.254']);
+    expect(hosts()).toEqual(['a.example.com']);
   });
 });

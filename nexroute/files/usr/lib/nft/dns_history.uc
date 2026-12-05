@@ -52,7 +52,6 @@ function snapshot() {
     let result = native_snapshot();
     result.coreLogs = core_lines(exec.output([ "logread", "-l", "400", "-e", "^sing-box" ]));
     result.coreLogTimezone = trim(exec.output([ "date", "+%z" ]) ?? "");
-    result.nativeDirect = require("nft.direct_flows").snapshot();
     return result;
 }
 
