@@ -701,7 +701,11 @@ describe('Direct DNS history', () => {
     });
     await openMonitoring();
     choose('monitoring-route-filter', 'direct-out');
-    expect(hosts()).toEqual(['No active connections']);
+    expect(hosts()).toEqual(['No active connections', 'ozon.ru']);
+    expect(activeCount()).toBe('0');
+    expect(byId('monitoring-connections').textContent).toContain(
+      'Recently completed DNS requests (10 seconds)',
+    );
     showTab('monitoring-tab-closed');
     expect(hosts().sort()).toEqual(['example.ru', 'ozon.ru']);
     await vi.advanceTimersByTimeAsync(5000);
@@ -738,10 +742,16 @@ describe('Native Direct DNS active monitoring', () => {
 
     mocks.directDnsHistory.mockResolvedValue({
       success: true,
-      data: { active: [], events: [{ ...event, ended: Date.now(), download: 40 }] },
+      data: {
+        active: [],
+        events: [{ ...event, ended: Date.now(), download: 40 }],
+      },
     });
     await vi.advanceTimersByTimeAsync(1000);
     expect(activeCount()).toBe('0');
+    expect(hosts()).toEqual(['No active connections', 'example.ru']);
+    await vi.advanceTimersByTimeAsync(10000);
+    expect(hosts()).toEqual(['No active connections']);
     showTab('monitoring-tab-closed');
     expect(hosts()).toEqual(['example.ru']);
   });

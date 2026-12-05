@@ -4123,3 +4123,6 @@ msgstr ""
 #: fe-app-nexroute/src/nexroute/tabs/monitoring/initController.ts
 msgid "Direct (system DNS)"
 msgstr ""
+
+msgid "Recently completed DNS requests (10 seconds)"
+msgstr ""

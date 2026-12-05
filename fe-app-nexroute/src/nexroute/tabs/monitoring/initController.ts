@@ -5,7 +5,11 @@ import {
 import { onMount } from '../../../helpers/onMount';
 import { resetClashApiTransport } from '../../methods/custom/clashApi';
 import { callBaseMethod } from '../../methods/shell/callBaseMethod';
-import { directDnsActiveEvents, directDnsEvents, DirectDnsSnapshot } from './directDnsHistory';
+import {
+  directDnsActiveEvents,
+  directDnsEvents,
+  DirectDnsSnapshot,
+} from './directDnsHistory';
 import { pollDelayForDuration } from '../../helpers/pollDelay';
 import { shouldCopyFullMonitoringValue } from './valueCopy';
 import { createPollChain } from '../../helpers/pollChain';
@@ -92,6 +96,7 @@ const CONNECTIONS_POLL_DUTY_MAX_MS = 15000;
 // timeout, so after this the poll covers the wait.
 const CONNECTIONS_SOCKET_GRACE_MS = 2000;
 const CLOSED_CONNECTION_LIMIT = 300;
+const RECENT_DNS_WINDOW_MS = 10000;
 const ALL_FILTER_VALUE = '';
 const DIRECT_ROUTE_TAG = 'direct-out';
 const DIRECT_SYSTEM_DNS_ROUTE_TAG = 'direct-system-dns-out';
@@ -751,7 +756,8 @@ function renderControls() {
     closeAllButton.title = filtered
       ? _('Close the connections that match the filters')
       : _('Close all connections');
-    closeAllButton.disabled = closingAll || !filteredActive.some((row) => !row.dnsEvent);
+    closeAllButton.disabled =
+      closingAll || !filteredActive.some((row) => !row.dnsEvent);
   }
 
   if (autoRefreshInput) {
@@ -824,7 +830,23 @@ function renderConnections(options: { force?: boolean } = {}) {
 
   const closable = activeTab === 'active';
   const sort = getShownSort();
-  const dnsVisible = getVisibleConnections().some((row) => row.dnsEvent);
+  const recentDns =
+    closable && selectedRouteFilter === DIRECT_ROUTE_TAG
+      ? sortConnections(
+          filterConnections(closedConnections).filter(
+            (row) =>
+              row.dnsEvent &&
+              row.metadata?.network?.includes('nexroute-direct-dns') &&
+              row.closedAt !== undefined &&
+              (monitoringPausedAt || Date.now()) - row.closedAt >= 0 &&
+              (monitoringPausedAt || Date.now()) - row.closedAt <
+                RECENT_DNS_WINDOW_MS,
+          ),
+          'closed',
+        )
+      : [];
+  const dnsVisible =
+    recentDns.length > 0 || getVisibleConnections().some((row) => row.dnsEvent);
 
   if (loading && !dnsVisible) {
     container.replaceChildren(
@@ -852,22 +874,26 @@ function renderConnections(options: { force?: boolean } = {}) {
     (row) => !failed || row.dnsEvent,
   );
 
-  if (visibleConnections.length === 0) {
-    container.replaceChildren(
-      renderConnectionListState(
-        closable ? _('No active connections') : _('No closed connections'),
-        { closable, sort },
-      ),
-    );
-    return;
-  }
+  const primary =
+    visibleConnections.length === 0
+      ? renderConnectionListState(
+          closable ? _('No active connections') : _('No closed connections'),
+          { closable, sort },
+        )
+      : renderConnectionList(visibleConnections.map(toListItem), {
+          closable,
+          sort,
+        });
 
-  container.replaceChildren(
-    renderConnectionList(visibleConnections.map(toListItem), {
-      closable,
-      sort,
-    }),
-  );
+  if (recentDns.length > 0) {
+    container.replaceChildren(
+      primary,
+      E('h4', {}, _('Recently completed DNS requests (10 seconds)')),
+      renderConnectionList(recentDns.map(toListItem), { closable: false }),
+    );
+  } else {
+    container.replaceChildren(primary);
+  }
 }
 
 // The Auto refresh switch and a text selection pause the whole tab, counters and durations
@@ -971,7 +997,11 @@ function handleMonitoringValueCopy(event: ClipboardEvent) {
 }
 
 async function closeConnection(connectionId: string) {
-  if (!connectionId || closingConnectionIds.has(connectionId) || activeConnections.get(connectionId)?.dnsEvent) {
+  if (
+    !connectionId ||
+    closingConnectionIds.has(connectionId) ||
+    activeConnections.get(connectionId)?.dnsEvent
+  ) {
     return;
   }
 
@@ -1006,7 +1036,10 @@ async function closeConnection(connectionId: string) {
 }
 
 async function closeAllConnections() {
-  if (closingAll || !Array.from(activeConnections.values()).some((row) => !row.dnsEvent)) {
+  if (
+    closingAll ||
+    !Array.from(activeConnections.values()).some((row) => !row.dnsEvent)
+  ) {
     return;
   }
 
@@ -1046,7 +1079,9 @@ async function closeAllConnections() {
 }
 
 async function closeMatchingConnections() {
-  const ids = filterConnections(activeConnections).filter((row) => !row.dnsEvent).map(({ id }) => id);
+  const ids = filterConnections(activeConnections)
+    .filter((row) => !row.dnsEvent)
+    .map(({ id }) => id);
   if (ids.length === 0) {
     return;
   }
@@ -1419,7 +1454,8 @@ async function refreshDirectDnsHistory() {
     dnsRefreshPending ||
     isMonitoringPaused() ||
     !isDocumentVisible() ||
-    Date.now() - lastDnsRefresh < (activeTab === 'active' ? DNS_ACTIVE_REFRESH_MS : DNS_REFRESH_MS)
+    Date.now() - lastDnsRefresh <
+      (activeTab === 'active' ? DNS_ACTIVE_REFRESH_MS : DNS_REFRESH_MS)
   ) {
     return;
   }
@@ -1497,7 +1533,11 @@ async function refreshDirectDnsHistory() {
     renderControls();
     renderConnections();
   } catch (error) {
-    if (monitoringMounted && mountId === monitoringMountId && !isMonitoringPaused()) {
+    if (
+      monitoringMounted &&
+      mountId === monitoringMountId &&
+      !isMonitoringPaused()
+    ) {
       clearActiveDnsRows();
     }
     logger.error('[MONITORING]', 'direct DNS monitoring failed', error);

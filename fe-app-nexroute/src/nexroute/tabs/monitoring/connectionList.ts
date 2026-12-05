@@ -227,7 +227,9 @@ function renderRow(item: ConnectionListItem, closable: boolean) {
       renderCell('time', [renderValue(item.time)]),
       renderCell('download', [renderValue(item.download)]),
       renderCell('upload', [renderValue(item.upload)]),
-      ...(closable ? [renderCell('action', item.nonClosable ? [] : [renderAction(item)])] : []),
+      ...(closable
+        ? [renderCell('action', item.nonClosable ? [] : [renderAction(item)])]
+        : []),
     ],
   );
 }

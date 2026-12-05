@@ -2992,3 +2992,6 @@ msgstr "Разрешать домены, совпавшие с правилам�
 
 msgid "Direct (system DNS)"
 msgstr "Direct (системный DNS)"
+
+msgid "Recently completed DNS requests (10 seconds)"
+msgstr "Недавно завершённые DNS-запросы (10 секунд)"
