@@ -2985,7 +2985,7 @@ msgid "With connection quality logs enabled, also compare Google, Cloudflare, Ap
 msgstr "При включённом журнале качества дополнительно сравнивать Google, Cloudflare, Apple и Яндекс и проверять маршруты IPv6"
 
 msgid "Native Direct DNS"
-msgstr "Прямой DNS для Direct по доменам"
+msgstr "Прямой DNS для Direct"
 
 msgid "Direct (system DNS)"
 msgstr "Direct (системный DNS)"
@@ -3002,11 +3002,8 @@ msgstr "мс"
 msgid "s"
 msgstr "с"
 
-msgid "Direct DNS IP rule checking"
-msgstr "Прямой DNS для Direct по IP-правилам"
-
-msgid "Use the system DNS of the router for matching Direct domains or when all returned IP addresses match supported IP rules of this section, depending on the enabled options. Unsupported rules and ambiguous responses are handled by sing-box. The compact NexRoute APK includes both DNS components; split packages require separate installation."
-msgstr "Обрабатывать DNS-запросы через системный DNS роутера при совпадении домена или всех полученных IP-адресов с поддерживаемыми правилами секции Direct, в зависимости от включённых параметров. Неподдерживаемые правила и неоднозначные ответы обрабатывает sing-box. Компактный APK NexRoute содержит оба DNS-компонента; для раздельных пакетов требуется их установка."
+msgid "Resolve DNS through the router system DNS when a domain matches Direct rules or all returned IP addresses match supported IP rules of the section. Unsupported rules and ambiguous answers are handled by sing-box. Compact NexRoute APKs include both DNS components."
+msgstr "Обрабатывать DNS-запросы через системный DNS роутера при совпадении домена или всех полученных IP-адресов с поддерживаемыми правилами секции Direct. Неподдерживаемые правила и неоднозначные ответы обрабатывает sing-box. Компактные APK NexRoute содержат оба DNS-компонента."
 
 msgid "IP matcher available; apply settings to activate."
 msgstr "Компонент IP-проверки доступен; примените настройки для активации."

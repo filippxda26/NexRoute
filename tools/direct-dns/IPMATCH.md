@@ -1,6 +1,6 @@
 # Optional Direct DNS IP matcher
 
-The per-section UCI option `direct_dns_ipmatch` defaults to 0 and is displayed only for Direct actions, next to Native Direct DNS. LuCI checks protocol 2 compatibility. The old experimental global setting is ignored, never inherited. The domain DNS switch remains independent.
+LuCI exposes one Native Direct DNS switch for Direct actions. It saves both per-section UCI options `direct_dns_native` and `direct_dns_ipmatch` together. Existing configurations with either option enabled load as enabled and are synchronized on save. LuCI checks protocol 2 compatibility. The old experimental global IPMatch setting is ignored, never inherited. The backend retains both keys for compatibility.
 
 ## Runtime and guarantees
 

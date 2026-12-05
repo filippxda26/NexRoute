@@ -386,12 +386,15 @@ it('defaults to Google and keeps extended quality diagnostics opt-in', () => {
   ).toBe('0');
 });
 
-it('reloads IPMatch from UCI and preserves both explicit switch states', async () => {
+it('uses one Direct DNS switch to save both legacy backend options', async () => {
   const { section, sid } = buildSection('direct');
   section.cfgsections = () => [sid];
   const option = section.children.find(
-    (child) => child.option === 'direct_dns_ipmatch',
+    (child) => child.option === 'direct_dns_native',
   );
+  expect(
+    section.children.find((child) => child.option === 'direct_dns_ipmatch'),
+  ).toBeUndefined();
   expect(option.default).toBe('0');
   expect(option.rmempty).toBe(false);
   expect(option.modalonly).toBe(true);
@@ -400,13 +403,20 @@ it('reloads IPMatch from UCI and preserves both explicit switch states', async (
   harness.uci.add('nexroute', 'settings', 'settings');
   harness.uci.set('nexroute', 'settings', 'direct_dns_ipmatch', '1');
   expect(await option.load(sid)).toBe('0');
-  await section.load();
 
-  for (const value of ['1', '0', '1']) {
+  harness.uci.set('nexroute', sid, 'direct_dns_native', '0');
+  harness.uci.set('nexroute', sid, 'direct_dns_ipmatch', '1');
+  await section.load();
+  expect(option.cfgvalue(sid)).toBe('1');
+  await option.parse(sid);
+  expect(harness.uci.get('nexroute', sid, 'direct_dns_native')).toBe('1');
+
+  for (const value of ['0', '1', '0']) {
     option.formvalue = () => value;
     await option.parse(sid);
     delete option.formvalue;
-    expect(harness.uci.get('nexroute', sid, option.option)).toBe(value);
+    expect(harness.uci.get('nexroute', sid, 'direct_dns_native')).toBe(value);
+    expect(harness.uci.get('nexroute', sid, 'direct_dns_ipmatch')).toBe(value);
 
     await section.load();
     expect(option.cfgvalue(sid)).toBe(value);
@@ -415,12 +425,18 @@ it('reloads IPMatch from UCI and preserves both explicit switch states', async (
     expect(harness.operations).toEqual([]);
   }
 
-  harness.uci.unset('nexroute', sid, option.option);
+  harness.uci.set('nexroute', sid, 'direct_dns_native', '1');
   await section.load();
-  expect(option.cfgvalue(sid)).toBe('0');
+  expect(option.cfgvalue(sid)).toBe('1');
+  await option.parse(sid);
+  expect(harness.uci.get('nexroute', sid, 'direct_dns_ipmatch')).toBe('1');
+
   harness.uci.set('nexroute', sid, 'action', 'bypass');
   await section.load();
   expect(option.isActive(sid)).toBe(false);
+  harness.operations.length = 0;
+  await option.parse(sid);
+  expect(harness.operations).toEqual([]);
 });
 
 it('shows native Direct DNS only in the section editor and preserves old settings', async () => {

@@ -28456,34 +28456,14 @@ function createSectionContent(section2) {
     populateActionOptionValues(this, value);
     return value;
   };
+  const ipmatchDescription = _(
+    "Resolve DNS through the router system DNS when a domain matches Direct rules or all returned IP addresses match supported IP rules of the section. Unsupported rules and ambiguous answers are handled by sing-box. Compact NexRoute APKs include both DNS components."
+  );
   o = section2.taboption(
     "settings",
     form.Flag,
     "direct_dns_native",
-    _("Native Direct DNS")
-  );
-  o.default = "0";
-  o.load = function(section_id) {
-    const configured = uci.get(
-      NEXROUTE_UCI_PACKAGE,
-      section_id,
-      "direct_dns_native"
-    );
-    const value = !configured || configured === "inherit" ? uci.get(NEXROUTE_UCI_PACKAGE, "settings", "direct_dns_native") : configured;
-    return ["1", "true", "yes", "on"].includes(`${value ?? ""}`) ? "1" : "0";
-  };
-  o.rmempty = false;
-  o.retain = true;
-  o.depends("action", "direct");
-  o.modalonly = true;
-  const ipmatchDescription = _(
-    "Use the system DNS of the router for matching Direct domains or when all returned IP addresses match supported IP rules of this section, depending on the enabled options. Unsupported rules and ambiguous responses are handled by sing-box. The compact NexRoute APK includes both DNS components; split packages require separate installation."
-  );
-  o = section2.taboption(
-    "settings",
-    form.Flag,
-    "direct_dns_ipmatch",
-    _("Direct DNS IP rule checking"),
+    _("Native Direct DNS"),
     ipmatchDescription
   );
   o.default = "0";
@@ -28491,6 +28471,15 @@ function createSectionContent(section2) {
   o.retain = true;
   o.depends("action", "direct");
   o.modalonly = true;
+  o.forcewrite = true;
+  o.write = function(sectionId, value) {
+    const enabled = value === "1" ? "1" : "0";
+    for (const key of ["direct_dns_native", "direct_dns_ipmatch"]) {
+      if (uci.get(NEXROUTE_UCI_PACKAGE, sectionId, key) !== enabled) {
+        uci.set(NEXROUTE_UCI_PACKAGE, sectionId, key, enabled);
+      }
+    }
+  };
   o.load = async function(sectionId) {
     const result = await callBaseMethod(
       NexRoute.AvailableMethods.DIRECT_DNS_IPMATCH_STATUS,
@@ -28511,8 +28500,21 @@ function createSectionContent(section2) {
       }
     }
     this.description = ipmatchDescription + " " + status;
-    const value = uci.get(NEXROUTE_UCI_PACKAGE, sectionId, this.option);
-    return ["1", "true", "yes", "on"].includes(`${value ?? ""}`) ? "1" : "0";
+    const configured = uci.get(
+      NEXROUTE_UCI_PACKAGE,
+      sectionId,
+      "direct_dns_native"
+    );
+    const native = !configured || configured === "inherit" ? uci.get(NEXROUTE_UCI_PACKAGE, "settings", "direct_dns_native") : configured;
+    const ipmatch = uci.get(
+      NEXROUTE_UCI_PACKAGE,
+      sectionId,
+      "direct_dns_ipmatch"
+    );
+    const enabled = [native, ipmatch].some(
+      (value) => ["1", "true", "yes", "on"].includes(`${value ?? ""}`)
+    );
+    return enabled ? "1" : "0";
   };
   const dnsServerOption = section2.taboption(
     "settings",

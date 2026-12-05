@@ -4135,11 +4135,8 @@ msgstr ""
 msgid "s"
 msgstr ""
 
-msgid "Direct DNS IP rule checking"
-msgstr ""
-
 #: fe-app-nexroute/src/nexroute/tabs/sections/form.ts
-msgid "Use the system DNS of the router for matching Direct domains or when all returned IP addresses match supported IP rules of this section, depending on the enabled options. Unsupported rules and ambiguous responses are handled by sing-box. The compact NexRoute APK includes both DNS components; split packages require separate installation."
+msgid "Resolve DNS through the router system DNS when a domain matches Direct rules or all returned IP addresses match supported IP rules of the section. Unsupported rules and ambiguous answers are handled by sing-box. Compact NexRoute APKs include both DNS components."
 msgstr ""
 
 msgid "IP matcher available; apply settings to activate."
