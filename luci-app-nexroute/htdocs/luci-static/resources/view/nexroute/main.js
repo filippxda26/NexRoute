@@ -15372,6 +15372,16 @@ function directDnsEvents(snapshot) {
     ...coreDnsEvents(logs)
   ].sort((a, b) => a.ended - b.ended);
 }
+function directDnsActiveEvents(snapshot) {
+  const active = Array.isArray(snapshot?.active) ? snapshot.active : [];
+  return active.filter(
+    (event) => event && typeof event.id === "string" && typeof event.domain === "string" && event.domain && ["tcp", "udp"].includes(event.network) && Number.isFinite(event.started) && Math.abs(event.started) <= 864e13 && event.ended === 0
+  ).map((event) => ({
+    ...event,
+    id: "relay:" + event.id,
+    network: "dns/" + event.network + " \xB7 nexroute-direct-dns"
+  }));
+}
 
 // src/nexroute/tabs/monitoring/valueCopy.ts
 function compactMonitoringText(value) {
@@ -15625,7 +15635,7 @@ function renderRow(item, closable) {
       renderCell("time", [renderValue(item.time)]),
       renderCell("download", [renderValue(item.download)]),
       renderCell("upload", [renderValue(item.upload)]),
-      ...closable ? [renderCell("action", [renderAction(item)])] : []
+      ...closable ? [renderCell("action", item.nonClosable ? [] : [renderAction(item)])] : []
     ]
   );
 }
@@ -15792,6 +15802,7 @@ var CONNECTIONS_RPC_POLL_BACKOFF_MAX_MS = 3e4;
 var CONNECTIONS_POLL_DUTY_MAX_MS = 15e3;
 var CONNECTIONS_SOCKET_GRACE_MS = 2e3;
 var CLOSED_CONNECTION_LIMIT = 300;
+var RECENT_DNS_WINDOW_MS = 1e4;
 var ALL_FILTER_VALUE = "";
 var DIRECT_ROUTE_TAG = "direct-out";
 var DIRECT_SYSTEM_DNS_ROUTE_TAG = "direct-system-dns-out";
@@ -16115,7 +16126,7 @@ function applyConnectionsPayload(payload) {
     });
   });
   Array.from(activeConnections.entries()).forEach(([id, connection]) => {
-    if (!incomingIds.has(id)) {
+    if (!connection.dnsEvent && !incomingIds.has(id)) {
       activeConnections.delete(id);
       moveConnectionToClosed(connection, now);
     }
@@ -16251,7 +16262,7 @@ function renderControls() {
     const filtered = hasConnectionFilters();
     closeAllButton.textContent = filtered ? _("Close matching") : _("Close all");
     closeAllButton.title = filtered ? _("Close the connections that match the filters") : _("Close all connections");
-    closeAllButton.disabled = closingAll || filteredActive.length === 0;
+    closeAllButton.disabled = closingAll || !filteredActive.some((row2) => !row2.dnsEvent);
   }
   if (autoRefreshInput) {
     autoRefreshInput.checked = !monitoringPaused;
@@ -16282,7 +16293,8 @@ function toListItem(connection) {
     time: formatConnectionDuration(connection),
     download: connection.dnsEvent && connection.download === void 0 ? "\u2014" : formatBytes2(connection.download),
     upload: connection.dnsEvent && connection.upload === void 0 ? "\u2014" : formatBytes2(connection.upload),
-    closing: closingConnectionIds.has(connection.id)
+    closing: closingConnectionIds.has(connection.id),
+    nonClosable: connection.dnsEvent
   };
 }
 function isTextSelectionInsideList() {
@@ -16303,7 +16315,13 @@ function renderConnections(options = {}) {
   }
   const closable = activeTab === "active";
   const sort = getShownSort();
-  const dnsVisible = getVisibleConnections().some((row2) => row2.dnsEvent);
+  const recentDns = closable && selectedRouteFilter === DIRECT_ROUTE_TAG ? sortConnections(
+    filterConnections(closedConnections).filter(
+      (row2) => row2.dnsEvent && row2.metadata?.network?.includes("nexroute-direct-dns") && row2.closedAt !== void 0 && (monitoringPausedAt || Date.now()) - row2.closedAt >= 0 && (monitoringPausedAt || Date.now()) - row2.closedAt < RECENT_DNS_WINDOW_MS
+    ),
+    "closed"
+  ) : [];
+  const dnsVisible = recentDns.length > 0 || getVisibleConnections().some((row2) => row2.dnsEvent);
   if (loading && !dnsVisible) {
     container.replaceChildren(
       renderConnectionListState(_("Loading connections..."), {
@@ -16327,21 +16345,22 @@ function renderConnections(options = {}) {
   const visibleConnections = getVisibleConnections().filter(
     (row2) => !failed || row2.dnsEvent
   );
-  if (visibleConnections.length === 0) {
+  const primary = visibleConnections.length === 0 ? renderConnectionListState(
+    closable ? _("No active connections") : _("No closed connections"),
+    { closable, sort }
+  ) : renderConnectionList(visibleConnections.map(toListItem), {
+    closable,
+    sort
+  });
+  if (recentDns.length > 0) {
     container.replaceChildren(
-      renderConnectionListState(
-        closable ? _("No active connections") : _("No closed connections"),
-        { closable, sort }
-      )
+      primary,
+      textE("h4", {}, _("Recently completed DNS requests (10 seconds)")),
+      renderConnectionList(recentDns.map(toListItem), { closable: false })
     );
-    return;
+  } else {
+    container.replaceChildren(primary);
   }
-  container.replaceChildren(
-    renderConnectionList(visibleConnections.map(toListItem), {
-      closable,
-      sort
-    })
-  );
 }
 function updatePause(change) {
   const user = change.user ?? monitoringPaused;
@@ -16420,7 +16439,7 @@ function handleMonitoringValueCopy(event) {
   event.preventDefault();
 }
 async function closeConnection(connectionId) {
-  if (!connectionId || closingConnectionIds.has(connectionId)) {
+  if (!connectionId || closingConnectionIds.has(connectionId) || activeConnections.get(connectionId)?.dnsEvent) {
     return;
   }
   closingConnectionIds.add(connectionId);
@@ -16449,7 +16468,7 @@ async function closeConnection(connectionId) {
   }
 }
 async function closeAllConnections() {
-  if (activeConnections.size === 0 || closingAll) {
+  if (closingAll || !Array.from(activeConnections.values()).some((row2) => !row2.dnsEvent)) {
     return;
   }
   if (hasConnectionFilters()) {
@@ -16465,10 +16484,12 @@ async function closeAllConnections() {
       return;
     }
     const now = Date.now();
-    activeConnections.forEach((connection) => {
-      moveConnectionToClosed(connection, now);
+    activeConnections.forEach((connection, id) => {
+      if (!connection.dnsEvent) {
+        moveConnectionToClosed(connection, now);
+        activeConnections.delete(id);
+      }
     });
-    activeConnections.clear();
     pendingConnectionsPayload = null;
     trimClosedConnections();
   } catch (error) {
@@ -16481,7 +16502,7 @@ async function closeAllConnections() {
   }
 }
 async function closeMatchingConnections() {
-  const ids = filterConnections(activeConnections).map(({ id }) => id);
+  const ids = filterConnections(activeConnections).filter((row2) => !row2.dnsEvent).map(({ id }) => id);
   if (ids.length === 0) {
     return;
   }
@@ -16771,8 +16792,16 @@ function resetMonitoringState() {
 var lastDnsRefresh = 0;
 var dnsRefreshPending = false;
 var DNS_REFRESH_MS = 5e3;
+var DNS_ACTIVE_REFRESH_MS = 1e3;
+function clearActiveDnsRows() {
+  activeConnections.forEach((connection, id) => {
+    if (connection.dnsEvent) activeConnections.delete(id);
+  });
+  renderControls();
+  renderConnections();
+}
 async function refreshDirectDnsHistory() {
-  if (!monitoringMounted || dnsRefreshPending || isMonitoringPaused() || !isDocumentVisible() || Date.now() - lastDnsRefresh < DNS_REFRESH_MS) {
+  if (!monitoringMounted || dnsRefreshPending || isMonitoringPaused() || !isDocumentVisible() || Date.now() - lastDnsRefresh < (activeTab === "active" ? DNS_ACTIVE_REFRESH_MS : DNS_REFRESH_MS)) {
     return;
   }
   lastDnsRefresh = Date.now();
@@ -16785,11 +16814,42 @@ async function refreshDirectDnsHistory() {
       "/usr/bin/nexroute",
       { timeout: 5e3 }
     );
-    if (!result.success || !monitoringMounted || mountId !== monitoringMountId || isMonitoringPaused()) {
+    if (!monitoringMounted || mountId !== monitoringMountId || isMonitoringPaused()) {
       return;
     }
+    if (!result.success) {
+      clearActiveDnsRows();
+      return;
+    }
+    const pending = /* @__PURE__ */ new Set();
+    for (const event of directDnsActiveEvents(result.data)) {
+      const id = "@direct-dns:" + event.id;
+      if (closedConnections.has(id)) {
+        continue;
+      }
+      pending.add(id);
+      activeConnections.set(id, {
+        id,
+        dnsEvent: true,
+        start: new Date(event.started).toISOString(),
+        lastSeenAt: Date.now(),
+        upload: event.upload,
+        metadata: {
+          host: event.domain,
+          sourceIP: event.source,
+          network: event.network,
+          type: event.system ? "dns/system-in" : "dns/client"
+        }
+      });
+    }
+    activeConnections.forEach((connection, id) => {
+      if (connection.dnsEvent && !pending.has(id)) {
+        activeConnections.delete(id);
+      }
+    });
     for (const event of directDnsEvents(result.data)) {
       const id = "@direct-dns:" + event.id;
+      activeConnections.delete(id);
       if (closedConnections.has(id)) {
         continue;
       }
@@ -16812,6 +16872,11 @@ async function refreshDirectDnsHistory() {
     trimClosedConnections();
     renderControls();
     renderConnections();
+  } catch (error) {
+    if (monitoringMounted && mountId === monitoringMountId && !isMonitoringPaused()) {
+      clearActiveDnsRows();
+    }
+    logger.error("[MONITORING]", "direct DNS monitoring failed", error);
   } finally {
     dnsRefreshPending = false;
   }
