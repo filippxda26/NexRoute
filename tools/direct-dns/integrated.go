@@ -47,6 +47,7 @@ type relayPlan struct {
 	Profiles       []relayProfile
 	IPv6           bool
 	CoreSets       map[string]string // remote rule-set cache files owned by sing-box
+	IPMatch *ipMatchPlan `json:",omitempty"`
 }
 type policy struct {
 	plan  relayPlan
@@ -55,6 +56,7 @@ type policy struct {
 	failures chan error
 	requestFailures chan error
 	history dnsHistory
+	ipmatch *ipmatchClient
 }
 type compiledRule struct {
 	raw     object
@@ -429,6 +431,14 @@ func prepareIntegrated(input, output, planPath, cache string, period time.Durati
 	}
 	rules := objects(dns["rules"])
 	p := relayPlan{Rules: rules, Sets: map[string]string{}, CoreSets: map[string]string{}, IPv6: ipv6}
+	if raw := cfg["__native_ipmatch"]; raw != nil {
+		b, err := json.Marshal(raw)
+		var plan ipMatchPlan
+		if err == nil && json.Unmarshal(b, &plan) == nil && ipPlanHasCandidate(&plan) {
+			p.IPMatch = &plan
+		}
+		delete(cfg, "__native_ipmatch")
+	}
 	macs := []string{}
 	wanted := map[string]bool{}
 	last := -1
@@ -453,6 +463,18 @@ func prepareIntegrated(input, output, planPath, cache string, period time.Durati
 			}
 		}
 	}
+	if p.IPMatch != nil {
+		var badMAC bool
+		ipRuleObjects(p.IPMatch, func(o object) {
+			for _, tag := range stringsOf(o["rule_set"]) { wanted[tag] = true }
+			for _, value := range stringsOf(o["source_mac_address"]) {
+				m, err := net.ParseMAC(value)
+				if err != nil || len(m) != 6 { badMAC = true; continue }
+				if !has(macs, m.String()) { macs = append(macs, m.String()) }
+			}
+		})
+		if badMAC { return errors.New("invalid IP match MAC") }
+	}
 	if len(macs) > maxProfiles-2 {
 		return errors.New("too many device profiles")
 	}
@@ -464,6 +486,9 @@ func prepareIntegrated(input, output, planPath, cache string, period time.Durati
 	p.Profiles = append(p.Profiles, relayProfile{Inbound: systemInbound, Port: firstPort + i, Backend: firstBackend + i})
 	for i := range p.Profiles {
 		pr := &p.Profiles[i]
+		// IP match is a separate global opt-in. The existing nft exclusions,
+		// MAC profiles and transparent fallback apply to every captured query.
+		if p.IPMatch != nil { pr.CaptureAll = true }
 		for _, r := range rules {
 			if r["__native_direct"] != true || !has(stringsOf(r["inbound"]), pr.Inbound) {
 				continue
@@ -577,6 +602,31 @@ func (p *policy) forward(profile relayProfile, network string, src netip.Addr, m
 		response, err = exchange(network, "127.0.0.1:53", netip.Addr{}, relayMark, msg)
 		p.history.finish(event, response, err)
 		return response, err
+	}
+	var ipEvent dnsHistoryEvent
+	if p.plan.IPMatch != nil && (qtype(msg) == 1 || qtype(msg) == 28) {
+		ipEvent = p.history.begin(profile, network, src, msg, time.Now())
+		ipEvent.IPMatch = true
+		req := ipMatchRequest{Probe: true, Profile: profile, Source: src, Query: msg}
+		match := p.ipmatch.check(req)
+		if match.Probe {
+			start := time.Now()
+			real, probeErr := exchangeModeTimeout(network, "127.0.0.1:53", netip.Addr{}, relayMark, msg, false, 1500*time.Millisecond)
+			ipEvent.ResolveMS = time.Since(start).Milliseconds()
+			if probeErr == nil {
+				req.Probe, req.Reply = false, real
+				match = p.ipmatch.check(req)
+				if match.Direct {
+					ipEvent.Outcome, ipEvent.Rule, ipEvent.Reason = "direct", match.Rule, match.Reason
+					ipEvent.IPs, ipEvent.MatchUS = match.IPs, match.MatchUS
+					p.history.finish(ipEvent, real, nil)
+					return real, nil
+				}
+			} else { match = ipMatchResult{Reason: "resolver_failed"} }
+		}
+		ipEvent.Outcome, ipEvent.Rule, ipEvent.Reason = "fallback", match.Rule, match.Reason
+		ipEvent.IPs, ipEvent.MatchUS = match.IPs, match.MatchUS
+		defer func(){ p.history.finish(ipEvent, response, err) }()
 	}
 	src = src.Unmap()
 	host := "127.0.0.1"
@@ -763,6 +813,11 @@ func runIntegrated(planPath, pidPath string) error {
 	}
 	pol.failures = make(chan error, 1)
 	pol.requestFailures = make(chan error, 1)
+	if p.IPMatch != nil {
+		client, stop := launchIPMatcher(planPath)
+		pol.ipmatch = client
+		defer stop()
+	}
 	historyPath := filepath.Join(filepath.Dir(pidPath), "dns-history.json")
 	pol.history.restore(historyPath)
 	slots := make(chan struct{}, 256)

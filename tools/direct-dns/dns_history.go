@@ -22,6 +22,13 @@ type dnsHistoryEvent struct {
 	Ended    int64  `json:"ended"`
 	Upload   int    `json:"upload"`
 	Download int    `json:"download"`
+	IPMatch bool `json:"ipmatch,omitempty"`
+	IPs []string `json:"ips,omitempty"`
+	Rule string `json:"rule,omitempty"`
+	Outcome string `json:"outcome,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	ResolveMS int64 `json:"resolve_ms"`
+	MatchUS int64 `json:"match_us"`
 }
 
 // Track native exchanges only; fallback requests belong to sing-box.
@@ -68,8 +75,12 @@ func (h *dnsHistory) finish(event dnsHistoryEvent, response []byte, err error) {
 	delete(h.active, event.ID)
 	h.dirty = true
 	if err != nil {
-		return
+		if !event.IPMatch { return }
+		event.Outcome = "error"
 	}
+	// Keep the existing bounded history below its RPC size limit.
+	if len(event.IPs) > 16 { event.IPs = event.IPs[:16] }
+	if len(event.Rule) > 256 { event.Rule = event.Rule[:256] }
 	event.Ended = max(event.Started, time.Now().UnixMilli())
 	event.Download = len(response)
 	if len(h.events) == dnsHistoryLimit {

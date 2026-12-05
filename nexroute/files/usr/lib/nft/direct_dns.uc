@@ -8,6 +8,7 @@ let workers = require("service.worker");
 
 const DIR = "/var/run/nexroute/direct-dns";
 const BIN = "/usr/bin/nexroute-direct-dns";
+const IPMATCH = "/usr/bin/nexroute-direct-dns-ipmatch";
 const PENDING = DIR + "/pending.json";
 const ACTIVE = DIR + "/active.json";
 const PID = DIR + "/worker.pid";
@@ -20,12 +21,24 @@ function spec() {
         pid_file: PID, env: {}, respawn: false };
 }
 
-function prepare(text, settings, direct_rules) {
+function executable(path) {
+    return ((fs.stat(path)?.mode ?? 0) & 0111) != 0;
+}
+
+function availability() {
+    return { installed: executable(IPMATCH), relay: executable(BIN) };
+}
+
+function prepare(text, settings, direct_rules, ipmatch) {
     fs.unlink(PENDING);
     // The generator has already applied the per-section setting and global default.
-    if (length(direct_rules ?? []) == 0)
+    let ip_enabled = common.bool_option(settings, "direct_dns_ipmatch", false) &&
+        executable(IPMATCH) && executable(BIN) && ipmatch?.Version == 1;
+    if (length(direct_rules ?? []) == 0 && !ip_enabled)
         return text;
     let config = common.parse_json(text);
+    if (ip_enabled)
+        config.__native_ipmatch = ipmatch;
     let scoped = false;
     for (let i in direct_rules ?? []) {
         let rule = config.dns.rules[i];
@@ -35,7 +48,7 @@ function prepare(text, settings, direct_rules) {
             scoped = true;
         }
     }
-    if (!scoped)
+    if (!scoped && !ip_enabled)
         return text;
     if (((fs.stat(BIN)?.mode ?? 0) & 0111) == 0)
         die("Native Direct DNS requires /usr/bin/nexroute-direct-dns for the router architecture");
@@ -152,4 +165,4 @@ function activate() {
 
 function discard_pending() { fs.unlink(PENDING); }
 
-return { prepare, active, changed, ensure_routes, stop_worker, activate, discard_pending };
+return { prepare, active, changed, ensure_routes, stop_worker, activate, discard_pending, availability };

@@ -118,7 +118,7 @@ function write_config(checked) {
         exec.log("warn", "No IPv4 address found on the LAN, so the Clash API listens on 127.0.0.1 only; set nexroute.settings.service_listen_address to choose one");
 
     let text;
-    let context = { service_address: address, native_direct_rules: [] };
+    let context = { service_address: address, native_direct_rules: [], native_ipmatch: {} };
     try {
         text = sprintf("%J\n", generator.build(context));
     }
@@ -127,7 +127,7 @@ function write_config(checked) {
     }
     let original = text;
     try {
-        text = direct_dns.prepare(text, values, context.native_direct_rules);
+        text = direct_dns.prepare(text, values, context.native_direct_rules, context.native_ipmatch);
         if (text != original)
             check(text);
     }
