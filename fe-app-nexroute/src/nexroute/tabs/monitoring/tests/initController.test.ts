@@ -724,7 +724,7 @@ describe('Direct DNS history', () => {
     expect(hosts().sort()).toEqual([
       'No active connections',
       'example.ru',
-      'ipmatch.example',
+      'ipmatch.exampleA',
       'ozon.ru',
     ]);
     expect(activeCount()).toBe('3');
@@ -744,19 +744,19 @@ describe('Direct DNS history', () => {
     showTab('monitoring-tab-closed');
     expect(hosts().sort()).toEqual([
       'example.ru',
-      'ipmatch.example',
+      'ipmatch.exampleA',
       'ozon.ru',
     ]);
     await vi.advanceTimersByTimeAsync(5000);
     expect(hosts().sort()).toEqual([
       'example.ru',
-      'ipmatch.example',
+      'ipmatch.exampleA',
       'ozon.ru',
     ]);
     choose('monitoring-device-filter', '192.168.1.101');
     expect(hosts().sort()).toEqual([
       'example.ru',
-      'ipmatch.example',
+      'ipmatch.exampleA',
       'ozon.ru',
     ]);
   });

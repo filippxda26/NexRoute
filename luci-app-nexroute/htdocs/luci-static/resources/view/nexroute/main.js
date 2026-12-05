@@ -15397,16 +15397,19 @@ function coreDnsEvents(lines3, timezone) {
   }
   return events;
 }
+function isMonitoredDnsEvent(event) {
+  return !event.ipmatch || event.outcome === "direct" || event.outcome === "checking" || event.outcome === "error";
+}
 function directDnsEvents(snapshot) {
   const native = Array.isArray(snapshot?.events) ? snapshot.events : [];
   const logs = Array.isArray(snapshot?.coreLogs) ? snapshot.coreLogs : [];
   return [
     ...native.filter(
-      (event) => event && typeof event.id === "string" && typeof event.domain === "string" && event.domain && ["tcp", "udp"].includes(event.network) && Number.isFinite(event.started) && Number.isFinite(event.ended) && event.started <= event.ended && Math.abs(event.started) <= 864e13 && Math.abs(event.ended) <= 864e13
+      (event) => event && isMonitoredDnsEvent(event) && typeof event.id === "string" && typeof event.domain === "string" && event.domain && ["tcp", "udp"].includes(event.network) && Number.isFinite(event.started) && Number.isFinite(event.ended) && event.started <= event.ended && Math.abs(event.started) <= 864e13 && Math.abs(event.ended) <= 864e13
     ).map((event) => ({
       ...event,
       id: "relay:" + event.id,
-      network: "dns/" + event.network + " \xB7 nexroute-direct-dns"
+      network: "dns/" + event.network + (event.ipmatch ? " \xB7 direct_ipmatch" : " \xB7 nexroute-direct-dns")
     })),
     ...coreDnsEvents(logs, snapshot?.coreLogTimezone)
   ].sort((a, b) => a.ended - b.ended);
@@ -15414,11 +15417,11 @@ function directDnsEvents(snapshot) {
 function directDnsActiveEvents(snapshot) {
   const active = Array.isArray(snapshot?.active) ? snapshot.active : [];
   return active.filter(
-    (event) => event && typeof event.id === "string" && typeof event.domain === "string" && event.domain && ["tcp", "udp"].includes(event.network) && Number.isFinite(event.started) && Math.abs(event.started) <= 864e13 && event.ended === 0
+    (event) => event && isMonitoredDnsEvent(event) && typeof event.id === "string" && typeof event.domain === "string" && event.domain && ["tcp", "udp"].includes(event.network) && Number.isFinite(event.started) && Math.abs(event.started) <= 864e13 && event.ended === 0
   ).map((event) => ({
     ...event,
     id: "relay:" + event.id,
-    network: "dns/" + event.network + " \xB7 nexroute-direct-dns"
+    network: "dns/" + event.network + (event.ipmatch ? " \xB7 direct_ipmatch" : " \xB7 nexroute-direct-dns")
   }));
 }
 
@@ -16038,10 +16041,7 @@ function getRoute(connection) {
     if (outcome2 === "error") {
       return { tag: "@ipmatch-error", label: _("IP match error") };
     }
-    return {
-      tag: "@ipmatch-fallback",
-      label: _("IP match fallback to sing-box")
-    };
+    return null;
   }
   if (connection.dnsEvent) {
     return { tag: DIRECT_ROUTE_TAG, label: _("Direct") };
@@ -28474,10 +28474,13 @@ function createSectionContent(section2) {
   o.forcewrite = true;
   o.write = function(sectionId, value) {
     const enabled = value === "1" ? "1" : "0";
-    for (const key of ["direct_dns_native", "direct_dns_ipmatch"]) {
+    for (const key of ["direct_dns_native", "direct_ipmatch"]) {
       if (uci.get(NEXROUTE_UCI_PACKAGE, sectionId, key) !== enabled) {
         uci.set(NEXROUTE_UCI_PACKAGE, sectionId, key, enabled);
       }
+    }
+    if (uci.get(NEXROUTE_UCI_PACKAGE, sectionId, "direct_dns_ipmatch") != null) {
+      uci.unset(NEXROUTE_UCI_PACKAGE, sectionId, "direct_dns_ipmatch");
     }
   };
   o.load = async function(sectionId) {
@@ -28508,11 +28511,7 @@ function createSectionContent(section2) {
       "direct_dns_native"
     );
     const native = !configured || configured === "inherit" ? uci.get(NEXROUTE_UCI_PACKAGE, "settings", "direct_dns_native") : configured;
-    const ipmatch = uci.get(
-      NEXROUTE_UCI_PACKAGE,
-      sectionId,
-      "direct_dns_ipmatch"
-    );
+    const ipmatch = uci.get(NEXROUTE_UCI_PACKAGE, sectionId, "direct_ipmatch") ?? uci.get(NEXROUTE_UCI_PACKAGE, sectionId, "direct_dns_ipmatch");
     const enabled = [native, ipmatch].some(
       (value) => ["1", "true", "yes", "on"].includes(`${value ?? ""}`)
     );
