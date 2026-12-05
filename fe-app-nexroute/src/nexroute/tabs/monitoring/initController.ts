@@ -75,6 +75,8 @@ interface ClashConnectionsPayload {
 interface MonitoredConnection extends ClashConnection {
   id: string;
   dnsEvent?: boolean;
+  dnsDurationMs?: number;
+  dnsDurationResolutionMs?: number;
   closedAt?: number;
   lastSeenAt: number;
 }
@@ -286,13 +288,34 @@ function getConnectionDuration(
   connection: MonitoredConnection,
   now: number,
 ): number {
+  if (connection.dnsDurationMs !== undefined) {
+    return connection.dnsDurationMs;
+  }
   const finishedAt = connection.closedAt || monitoringPausedAt || now;
 
   return finishedAt - parseStartedAt(connection);
 }
 
 function formatConnectionDuration(connection: MonitoredConnection): string {
-  return formatDuration(getConnectionDuration(connection, Date.now()));
+  const duration = Math.max(0, getConnectionDuration(connection, Date.now()));
+  if (!connection.dnsEvent) {
+    return formatDuration(duration);
+  }
+
+  const resolution = connection.dnsDurationResolutionMs ?? 1;
+  if (duration === 0) {
+    return resolution >= 1000
+      ? '<1 ' + _('s')
+      : '<' + resolution + ' ' + _('ms');
+  }
+  const prefix = resolution > 1 ? '≈' : '';
+  if (duration < 1000 && resolution < 1000) {
+    return prefix + Math.round(duration) + ' ' + _('ms');
+  }
+  if (duration < 60000) {
+    return prefix + Number((duration / 1000).toFixed(3)) + ' ' + _('s');
+  }
+  return prefix + formatDuration(duration);
 }
 
 function formatBytes(value?: number): string {
@@ -715,6 +738,36 @@ function renderTab(
   );
 }
 
+// Count and render the same filtered set of recently completed Direct DNS
+// exchanges, regardless of whether native forwarding is enabled.
+function getRecentDns(): MonitoredConnection[] {
+  if (selectedRouteFilter !== DIRECT_ROUTE_TAG) {
+    return [];
+  }
+  const now = monitoringPausedAt ?? Date.now();
+  return sortConnections(
+    filterConnections(closedConnections).filter(
+      (row) =>
+        row.dnsEvent &&
+        row.closedAt !== undefined &&
+        now - row.closedAt >= 0 &&
+        now - row.closedAt < RECENT_DNS_WINDOW_MS,
+    ),
+    'closed',
+  );
+}
+
+function renderActiveTabCount() {
+  renderTab(
+    document.getElementById('monitoring-tab-active'),
+    selectedRouteFilter === DIRECT_ROUTE_TAG
+      ? _('Active + DNS (10 s)')
+      : _('Active'),
+    filterConnections(activeConnections).length + getRecentDns().length,
+    activeTab === 'active',
+  );
+}
+
 function renderControls() {
   const closeAllButton = document.getElementById(
     'monitoring-close-all',
@@ -734,12 +787,7 @@ function renderControls() {
 
   const filteredActive = filterConnections(activeConnections);
 
-  renderTab(
-    document.getElementById('monitoring-tab-active'),
-    _('Active'),
-    filteredActive.length,
-    activeTab === 'active',
-  );
+  renderActiveTabCount();
   renderTab(
     document.getElementById('monitoring-tab-closed'),
     _('Closed'),
@@ -747,7 +795,7 @@ function renderControls() {
     activeTab === 'closed',
   );
 
-  // With a filter set, the button closes what the Active count counts.
+  // Only live Clash connections can be closed, not DNS activity rows.
   if (closeAllButton) {
     const filtered = hasConnectionFilters();
     closeAllButton.textContent = filtered
@@ -830,21 +878,7 @@ function renderConnections(options: { force?: boolean } = {}) {
 
   const closable = activeTab === 'active';
   const sort = getShownSort();
-  const recentDns =
-    closable && selectedRouteFilter === DIRECT_ROUTE_TAG
-      ? sortConnections(
-          filterConnections(closedConnections).filter(
-            (row) =>
-              row.dnsEvent &&
-              row.metadata?.network?.includes('nexroute-direct-dns') &&
-              row.closedAt !== undefined &&
-              (monitoringPausedAt || Date.now()) - row.closedAt >= 0 &&
-              (monitoringPausedAt || Date.now()) - row.closedAt <
-                RECENT_DNS_WINDOW_MS,
-          ),
-          'closed',
-        )
-      : [];
+  const recentDns = closable ? getRecentDns() : [];
   const dnsVisible =
     recentDns.length > 0 || getVisibleConnections().some((row) => row.dnsEvent);
 
@@ -1516,6 +1550,8 @@ async function refreshDirectDnsHistory() {
       closedConnections.set(id, {
         id,
         dnsEvent: true,
+        dnsDurationMs: event.durationMs,
+        dnsDurationResolutionMs: event.durationResolutionMs,
         start: new Date(event.started).toISOString(),
         closedAt: event.ended,
         lastSeenAt: Date.now(),
@@ -1576,6 +1612,9 @@ function onPageMount() {
     void refreshDirectDnsHistory();
     if (Date.now() - lastDeviceRefresh >= 30000) {
       void loadLocalDeviceNames();
+    }
+    if (selectedRouteFilter === DIRECT_ROUTE_TAG) {
+      renderActiveTabCount();
     }
     renderConnections();
   }, RENDER_INTERVAL_MS);

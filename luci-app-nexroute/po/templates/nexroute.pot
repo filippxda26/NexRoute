@@ -4126,3 +4126,15 @@ msgstr ""
 
 msgid "Recently completed DNS requests (10 seconds)"
 msgstr ""
+
+#: fe-app-nexroute/src/nexroute/tabs/monitoring/initController.ts
+msgid "Active + DNS (10 s)"
+msgstr ""
+
+#: fe-app-nexroute/src/nexroute/tabs/monitoring/initController.ts
+msgid "ms"
+msgstr ""
+
+#: fe-app-nexroute/src/nexroute/tabs/monitoring/initController.ts
+msgid "s"
+msgstr ""

@@ -212,7 +212,14 @@ function sources() {
 }
 
 function activeCount() {
-  return byId('monitoring-tab-active').textContent.replace(/\D/g, '');
+  return (
+    byId('monitoring-tab-active')
+      .descendants()
+      .find(
+        (element) => element.attrs.class === 'fkp_monitoring-page__tab-count',
+      )
+      ?.textContent ?? ''
+  );
 }
 
 function showTab(id: string) {
@@ -669,7 +676,8 @@ describe('Direct DNS history', () => {
     );
   }
 
-  it('shows only DNS events in Direct and does not duplicate on refresh', async () => {
+  it('counts native and ordinary Direct DNS without duplicates', async () => {
+    vi.setSystemTime(new Date('2026-12-04T22:00:00Z'));
     answer('a');
     const now = Date.now();
     mocks.directDnsHistory.mockResolvedValue({
@@ -689,6 +697,7 @@ describe('Direct DNS history', () => {
             download: 40,
           },
         ],
+        coreLogTimezone: '+0000',
         coreLogs: [
           coreLog(
             'inbound/direct[source-dns-in]: inbound packet connection from 192.168.1.101:12345',
@@ -701,8 +710,16 @@ describe('Direct DNS history', () => {
     });
     await openMonitoring();
     choose('monitoring-route-filter', 'direct-out');
-    expect(hosts()).toEqual(['No active connections', 'ozon.ru']);
-    expect(activeCount()).toBe('0');
+    expect(hosts().sort()).toEqual([
+      'No active connections',
+      'example.ru',
+      'ozon.ru',
+    ]);
+    expect(activeCount()).toBe('2');
+    expect(byId('monitoring-tab-active').textContent).toContain(
+      'Active + DNS (10 s)',
+    );
+    expect(byId('monitoring-connections').textContent).toContain('20 ms');
     expect(byId('monitoring-connections').textContent).toContain(
       'Recently completed DNS requests (10 seconds)',
     );
@@ -748,9 +765,10 @@ describe('Native Direct DNS active monitoring', () => {
       },
     });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(activeCount()).toBe('0');
+    expect(activeCount()).toBe('1');
     expect(hosts()).toEqual(['No active connections', 'example.ru']);
     await vi.advanceTimersByTimeAsync(10000);
+    expect(activeCount()).toBe('0');
     expect(hosts()).toEqual(['No active connections']);
     showTab('monitoring-tab-closed');
     expect(hosts()).toEqual(['example.ru']);

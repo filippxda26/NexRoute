@@ -2995,3 +2995,12 @@ msgstr "Direct (системный DNS)"
 
 msgid "Recently completed DNS requests (10 seconds)"
 msgstr "Недавно завершённые DNS-запросы (10 секунд)"
+
+msgid "Active + DNS (10 s)"
+msgstr "Активные + DNS (10 с)"
+
+msgid "ms"
+msgstr "мс"
+
+msgid "s"
+msgstr "с"

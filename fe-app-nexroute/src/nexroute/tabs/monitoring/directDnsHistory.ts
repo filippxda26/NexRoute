@@ -8,6 +8,8 @@ export interface DirectDnsEvent {
   system: boolean;
   started: number;
   ended: number;
+  durationMs?: number;
+  durationResolutionMs?: number;
   upload?: number;
   download?: number;
 }
@@ -16,48 +18,91 @@ export interface DirectDnsSnapshot {
   events?: DirectDnsEvent[];
   active?: DirectDnsEvent[];
   coreLogs?: string[];
+  coreLogTimezone?: string;
 }
 
 interface PendingQuery {
   domain: string;
   qtype: string;
   started: number;
+  elapsed?: LogElapsed;
   line: string;
   direct: boolean;
   ambiguous: boolean;
+}
+
+interface LogElapsed {
+  ms: number;
+  resolution: number;
+}
+
+// sing-box's context clock is elapsed since the same context ID was created.
+// Its formatter emits integer ms, unpadded hundredths of seconds, or m/s.
+function parseLogElapsed(value: string): LogElapsed | undefined {
+  const ms = value.match(/^(\d+)ms$/);
+  if (ms) {
+    return { ms: Number(ms[1]), resolution: 1 };
+  }
+  const seconds = value.match(/^(\d+)\.(\d{1,2})s$/);
+  if (seconds) {
+    return {
+      ms: Number(seconds[1]) * 1000 + Number(seconds[2]) * 10,
+      resolution: 10,
+    };
+  }
+  const minutes = value.match(/^(\d+)m(\d+)s$/);
+  if (minutes) {
+    return {
+      ms: (Number(minutes[1]) * 60 + Number(minutes[2])) * 1000,
+      resolution: 1000,
+    };
+  }
+  return undefined;
 }
 
 function domainName(value: string) {
   return value.toLowerCase().replace(/\.$/, '');
 }
 
-function coreDnsEvents(lines: string[]): DirectDnsEvent[] {
+function coreDnsEvents(lines: string[], timezone?: string): DirectDnsEvent[] {
   const events: DirectDnsEvent[] = [];
   const pending = new Map<string, PendingQuery>();
-  const sources = new Map<string, { source?: string; system: boolean }>();
+  const sources = new Map<
+    string,
+    { source?: string; system: boolean; network: 'tcp' | 'udp' }
+  >();
   for (const line of lines) {
-    const match = line.match(/sing-box\[(\d+)\]:.*?\[(\d+)\s+[^\]]+\]\s+(.+)$/);
+    const match = line.match(
+      /sing-box\[(\d+)\]:.*?\[(\d+)\s+([^\]]+)\]\s+(.+)$/,
+    );
     if (!match) {
       continue;
     }
     const key = match[1] + ':' + match[2];
-    const message = match[3];
-    // logread prefixes the local syslog timestamp, with second precision.
-    const time = Date.parse(line.slice(0, 24));
+    const message = match[4];
+    const elapsed = parseLogElapsed(match[3]);
+    // The router and the browser need not use the same local timezone.
+    const timestamp = line.slice(0, 24).trim();
+    const time = Date.parse(
+      /^[+-]\d{4}$/.test(timezone ?? '')
+        ? timestamp + ' GMT' + timezone
+        : timestamp,
+    );
     if (!Number.isFinite(time)) {
       continue;
     }
     const inbound = message.match(
-      /^inbound\/direct\[([^\]]+)\]: inbound (?:packet )?connection from (\S+)/,
+      /^inbound\/direct\[([^\]]+)\]: inbound (packet )?connection from (\S+)/,
     );
     if (inbound) {
-      const endpoint = inbound[2];
+      const endpoint = inbound[3];
       const source = endpoint.startsWith('[')
         ? endpoint.slice(1, endpoint.indexOf(']'))
         : endpoint.slice(0, endpoint.lastIndexOf(':'));
       sources.set(key, {
         source: source || undefined,
         system: inbound[1] === 'system-dns-in',
+        network: inbound[2] ? 'udp' : 'tcp',
       });
       continue;
     }
@@ -67,6 +112,7 @@ function coreDnsEvents(lines: string[]): DirectDnsEvent[] {
         domain: domainName(query[1]),
         qtype: query[2],
         started: time,
+        elapsed,
         line,
         direct: false,
         ambiguous: pending.has(key),
@@ -104,14 +150,26 @@ function coreDnsEvents(lines: string[]): DirectDnsEvent[] {
       continue;
     }
     const source = sources.get(key);
+    const measured =
+      elapsed && active.elapsed && elapsed.ms >= active.elapsed.ms
+        ? {
+            durationMs: elapsed.ms - active.elapsed.ms,
+            durationResolutionMs: Math.max(
+              elapsed.resolution,
+              active.elapsed.resolution,
+            ),
+          }
+        : { durationResolutionMs: 1000 };
+    const protocol = source?.network ? source.network + '/' : '';
     events.push({
       id: 'core:' + active.line + ':' + line,
       domain: active.domain,
       source: source?.source,
       system: source?.system ?? false,
-      network: 'dns/' + active.qtype.toLowerCase() + ' · sing-box',
+      network: 'dns/' + protocol + active.qtype.toLowerCase() + ' · sing-box',
       started: active.started,
       ended: Math.max(active.started, time),
+      ...measured,
     });
   }
   return events;
@@ -142,7 +200,7 @@ export function directDnsEvents(
         id: 'relay:' + event.id,
         network: 'dns/' + event.network + ' · nexroute-direct-dns',
       })),
-    ...coreDnsEvents(logs),
+    ...coreDnsEvents(logs, snapshot?.coreLogTimezone),
   ].sort((a, b) => a.ended - b.ended);
 }
 

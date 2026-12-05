@@ -51,6 +51,7 @@ function core_lines(text) {
 function snapshot() {
     let result = native_snapshot();
     result.coreLogs = core_lines(exec.output([ "logread", "-l", "400", "-e", "^sing-box" ]));
+    result.coreLogTimezone = trim(exec.output([ "date", "+%z" ]) ?? "");
     return result;
 }
 
