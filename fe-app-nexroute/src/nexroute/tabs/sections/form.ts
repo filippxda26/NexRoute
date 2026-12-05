@@ -1,4 +1,6 @@
 import { renderChildItemLabel } from '../../cbi/listItems';
+import { callBaseMethod } from '../../methods/shell/callBaseMethod';
+import { NexRoute } from '../../types';
 import {
   NEXROUTE_UCI_PACKAGE,
   RESERVED_RUNTIME_TAGS,
@@ -214,6 +216,51 @@ export function createSectionContent(section: CBISection) {
   o.retain = true;
   o.depends('action', 'direct');
   o.modalonly = true;
+
+  const ipmatchDescription = _(
+    'Check real DNS answers against IP-CIDR and supported IP rule sets of this Direct section before sing-box. The compact NexRoute APK includes the required DNS components. Unsupported rules stay in the core.',
+  );
+  o = section.taboption(
+    'settings',
+    form.Flag,
+    'direct_dns_ipmatch',
+    _('Direct DNS IP rule checking'),
+    ipmatchDescription,
+  );
+  o.default = '0';
+  o.rmempty = false;
+  o.retain = true;
+  o.depends('action', 'direct');
+  o.modalonly = true;
+  o.load = async function (sectionId: string) {
+    const result = await callBaseMethod<{
+      installed: boolean;
+      relay: boolean;
+      compatible: boolean;
+    }>(
+      NexRoute.AvailableMethods.DIRECT_DNS_IPMATCH_STATUS,
+      [],
+      '/usr/bin/nexroute',
+      { timeout: 5000 },
+    );
+    let status = _('Could not check IP matcher availability.');
+    if (result.success && typeof result.data?.installed === 'boolean') {
+      if (!result.data.installed) {
+        status = _(
+          'IP matcher not installed; normal Direct DNS remains available.',
+        );
+      } else if (!result.data.relay) {
+        status = _('Native Direct DNS relay is not installed.');
+      } else if (!result.data.compatible) {
+        status = _('IP matcher and relay versions are incompatible.');
+      } else {
+        status = _('IP matcher available; apply settings to activate.');
+      }
+    }
+    this.description = ipmatchDescription + ' ' + status;
+    const value = uci.get(NEXROUTE_UCI_PACKAGE, sectionId, this.option);
+    return ['1', 'true', 'yes', 'on'].includes(`${value ?? ''}`) ? '1' : '0';
+  };
 
   const dnsServerOption = section.taboption(
     'settings',

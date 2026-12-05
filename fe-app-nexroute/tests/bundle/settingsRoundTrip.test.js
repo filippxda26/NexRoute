@@ -380,18 +380,23 @@ it('defaults to Google and keeps extended quality diagnostics opt-in', () => {
     'https://www.gstatic.com/generate_204',
   );
   expect(option('connection_quality_extended').default).toBe('0');
-  expect(option('direct_dns_ipmatch').default).toBe('0');
-  expect(option('direct_dns_ipmatch').rmempty).toBe(false);
+  expect(option('direct_dns_ipmatch')).toBeUndefined();
   expect(
     harness.uci.get('nexroute', 'settings', 'connection_quality_extended'),
   ).toBe('0');
 });
 
 it('reloads IPMatch from UCI and preserves both explicit switch states', async () => {
-  const { section, sid } = buildSettings();
+  const { section, sid } = buildSection('direct');
   const option = section.children.find(
     (child) => child.option === 'direct_dns_ipmatch',
   );
+  expect(option.default).toBe('0');
+  expect(option.rmempty).toBe(false);
+  expect(option.modalonly).toBe(true);
+  expect(option.tab).toBe('settings');
+  expect(option.isActive(sid)).toBe(true);
+  harness.uci.set('nexroute', 'settings', 'direct_dns_ipmatch', '1');
   expect(await option.load(sid)).toBe('0');
   await section.load();
 
@@ -411,6 +416,9 @@ it('reloads IPMatch from UCI and preserves both explicit switch states', async (
   harness.uci.unset('nexroute', sid, option.option);
   await section.load();
   expect(option.cfgvalue(sid)).toBe('0');
+  harness.uci.set('nexroute', sid, 'action', 'bypass');
+  await section.load();
+  expect(option.isActive(sid)).toBe(false);
 });
 
 it('shows native Direct DNS only in the section editor and preserves old settings', async () => {

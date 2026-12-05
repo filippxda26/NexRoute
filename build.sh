@@ -17,8 +17,9 @@ and native DNS. Set NEXROUTE_ALL_IN_ONE_ARCH to the exact OpenWrt APK architectu
 or a space-separated list (e.g. "aarch64_cortex-a53 x86_64") to build one compact
 APK per architecture. Without it, the legacy universal APK contains every helper
 archive and requires much more router storage.
-NEXROUTE_BUILD_IPMATCH=1 builds separate IPMatch IPK/APK packages (enabled by default
-for all-in-one release builds). NEXROUTE_IPMATCH_ARCHES selects exact OpenWrt arches.
+Compact all-in-one APKs include both native DNS binaries. NEXROUTE_BUILD_IPMATCH=1
+also builds separate IPMatch IPK/APK packages for legacy split installations;
+NEXROUTE_IPMATCH_ARCHES selects exact OpenWrt arches.
 EOF
 }
 
@@ -675,6 +676,8 @@ build_all_in_one_apk() {
   local arch="${7:-}"
   local package_file="$output_dir/nexroute_${RELEASE_VERSION}.apk"
   local staged="$BUILD_DIR/manual/native-helper-assets"
+  local provides="luci-app-nexroute=${RELEASE_VERSION} luci-i18n-nexroute-ru=${RELEASE_VERSION}"
+  local replaces="luci-app-nexroute luci-i18n-nexroute-ru"
 
   if [[ -n "$arch" ]]; then
     [[ "$arch" =~ ^[a-zA-Z0-9_-]+$ ]] || { echo "Invalid APK architecture: $arch" >&2; return 1; }
@@ -697,6 +700,9 @@ build_all_in_one_apk() {
     cp "$output_dir/DIRECT-DNS-SHA256SUMS" "$staged/"
     printf '%s\n' "$RELEASE_VERSION" > "$staged/version"
     "$ROOT_DIR/tools/direct-dns/select-helper.sh" "$arch" "$staged" "$combined/usr/bin/nexroute-direct-dns"
+    "$ROOT_DIR/tools/direct-dns/build-ipmatch-router.sh" "$arch" "$combined/usr/bin/nexroute-direct-dns-ipmatch"
+    provides="$provides nexroute-direct-dns-ipmatch=${RELEASE_VERSION}"
+    replaces="$replaces nexroute-direct-dns-ipmatch"
     rm -rf "$staged"
   else
     mkdir -p "$selected"
@@ -747,8 +753,8 @@ EOF
     "$BACKEND_DESCRIPTION (with LuCI, Russian translation and native DNS)" \
     "$BACKEND_DEPENDS_APK luci-base conntrack" "$combined" "$scripts_dir" combined \
     "$package_file" "$MAINTAINER" \
-    -I "provides:luci-app-nexroute=${RELEASE_VERSION} luci-i18n-nexroute-ru=${RELEASE_VERSION}" \
-    -I "replaces:luci-app-nexroute luci-i18n-nexroute-ru"
+    -I "provides:$provides" \
+    -I "replaces:$replaces"
   verify_apk_metadata "$apk_bin" "$package_file" nexroute "$APK_INTERNAL_VERSION"
   local dump="$BUILD_DIR/manual/combined-metadata.txt"
   "$apk_bin" adbdump "$package_file" > "$dump"
@@ -761,6 +767,9 @@ EOF
     grep -Fxq "  arch: $arch" "$dump"
     test -x "$combined/usr/bin/nexroute-direct-dns"
     test ! -L "$combined/usr/bin/nexroute-direct-dns"
+    test -x "$combined/usr/bin/nexroute-direct-dns-ipmatch"
+    test ! -L "$combined/usr/bin/nexroute-direct-dns-ipmatch"
+    grep -Fq "name: nexroute-direct-dns-ipmatch" "$dump"
     test -z "$(find "$assets" -name '*.tar.gz' -print -quit)"
   else
     test -L "$combined/usr/bin/nexroute-direct-dns"
@@ -1010,7 +1019,7 @@ main() {
       build_all_in_one_apk "$apk_bin" "$backend_root" "$app_root" "$i18n_root" "$apk_scripts" "$output_dir" "$arch"
     done
   fi
-  if [[ "${NEXROUTE_BUILD_IPMATCH:-${NEXROUTE_ALL_IN_ONE:-0}}" == 1 ]]; then
+  if [[ "${NEXROUTE_BUILD_IPMATCH:-0}" == 1 ]]; then
     build_ipmatch_packages "$ipkg_build_bin" "$apk_bin" "$output_dir" "$apk_scripts"
   fi
   write_release_files "$output_dir"

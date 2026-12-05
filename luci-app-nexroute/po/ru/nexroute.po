@@ -3008,8 +3008,8 @@ msgstr "с"
 msgid "Direct DNS IP rule checking"
 msgstr "Проверка IP-правил для Direct DNS"
 
-msgid "Check real DNS answers against IP-CIDR rules and supported Direct IP rule sets before forwarding the query to sing-box. Requires the separately installed nexroute-direct-dns-ipmatch component. Unsupported rules are handled by the core."
-msgstr "Проверять реальные DNS-ответы на соответствие правилам IP-CIDR и поддерживаемым IP-наборам Direct до передачи запроса в sing-box. Требуется отдельно установленный компонент nexroute-direct-dns-ipmatch. Неподдерживаемые правила обрабатываются ядром."
+msgid "Check real DNS answers against IP-CIDR and supported IP rule sets of this Direct section before sing-box. The compact NexRoute APK includes the required DNS components. Unsupported rules stay in the core."
+msgstr "Проверять реальные DNS-ответы по IP-CIDR и поддерживаемым IP-наборам этой секции Direct до передачи в sing-box. В компактный APK NexRoute уже входят необходимые DNS-компоненты. Неподдерживаемые правила обрабатываются ядром."
 
 msgid "IP matcher available; apply settings to activate."
 msgstr "Компонент IP-проверки доступен; примените настройки для активации."
