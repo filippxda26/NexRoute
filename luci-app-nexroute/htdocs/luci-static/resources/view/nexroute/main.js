@@ -15278,33 +15278,61 @@ function render4() {
 }
 
 // src/nexroute/tabs/monitoring/directDnsHistory.ts
+function parseLogElapsed(value) {
+  const ms = value.match(/^(\d+)ms$/);
+  if (ms) {
+    return { ms: Number(ms[1]), resolution: 1 };
+  }
+  const seconds3 = value.match(/^(\d+)\.(\d{1,2})s$/);
+  if (seconds3) {
+    return {
+      ms: Number(seconds3[1]) * 1e3 + Number(seconds3[2]) * 10,
+      resolution: 10
+    };
+  }
+  const minutes = value.match(/^(\d+)m(\d+)s$/);
+  if (minutes) {
+    return {
+      ms: (Number(minutes[1]) * 60 + Number(minutes[2])) * 1e3,
+      resolution: 1e3
+    };
+  }
+  return void 0;
+}
 function domainName(value) {
   return value.toLowerCase().replace(/\.$/, "");
 }
-function coreDnsEvents(lines3) {
+function coreDnsEvents(lines3, timezone) {
   const events = [];
   const pending = /* @__PURE__ */ new Map();
   const sources = /* @__PURE__ */ new Map();
   for (const line of lines3) {
-    const match = line.match(/sing-box\[(\d+)\]:.*?\[(\d+)\s+[^\]]+\]\s+(.+)$/);
+    const match = line.match(
+      /sing-box\[(\d+)\]:.*?\[(\d+)\s+([^\]]+)\]\s+(.+)$/
+    );
     if (!match) {
       continue;
     }
     const key = match[1] + ":" + match[2];
-    const message2 = match[3];
-    const time = Date.parse(line.slice(0, 24));
+    const message2 = match[4];
+    const elapsed = parseLogElapsed(match[3]);
+    const timestamp2 = line.slice(0, 24).trim();
+    const time = Date.parse(
+      /^[+-]\d{4}$/.test(timezone ?? "") ? timestamp2 + " GMT" + timezone : timestamp2
+    );
     if (!Number.isFinite(time)) {
       continue;
     }
     const inbound = message2.match(
-      /^inbound\/direct\[([^\]]+)\]: inbound (?:packet )?connection from (\S+)/
+      /^inbound\/direct\[([^\]]+)\]: inbound (packet )?connection from (\S+)/
     );
     if (inbound) {
-      const endpoint = inbound[2];
+      const endpoint = inbound[3];
       const source2 = endpoint.startsWith("[") ? endpoint.slice(1, endpoint.indexOf("]")) : endpoint.slice(0, endpoint.lastIndexOf(":"));
       sources.set(key, {
         source: source2 || void 0,
-        system: inbound[1] === "system-dns-in"
+        system: inbound[1] === "system-dns-in",
+        network: inbound[2] ? "udp" : "tcp"
       });
       continue;
     }
@@ -15314,6 +15342,7 @@ function coreDnsEvents(lines3) {
         domain: domainName(query[1]),
         qtype: query[2],
         started: time,
+        elapsed,
         line,
         direct: false,
         ambiguous: pending.has(key)
@@ -15347,14 +15376,23 @@ function coreDnsEvents(lines3) {
       continue;
     }
     const source = sources.get(key);
+    const measured = elapsed && active.elapsed && elapsed.ms >= active.elapsed.ms ? {
+      durationMs: elapsed.ms - active.elapsed.ms,
+      durationResolutionMs: Math.max(
+        elapsed.resolution,
+        active.elapsed.resolution
+      )
+    } : { durationResolutionMs: 1e3 };
+    const protocol = source?.network ? source.network + "/" : "";
     events.push({
       id: "core:" + active.line + ":" + line,
       domain: active.domain,
       source: source?.source,
       system: source?.system ?? false,
-      network: "dns/" + active.qtype.toLowerCase() + " \xB7 sing-box",
+      network: "dns/" + protocol + active.qtype.toLowerCase() + " \xB7 sing-box",
       started: active.started,
-      ended: Math.max(active.started, time)
+      ended: Math.max(active.started, time),
+      ...measured
     });
   }
   return events;
@@ -15370,7 +15408,7 @@ function directDnsEvents(snapshot) {
       id: "relay:" + event.id,
       network: "dns/" + event.network + " \xB7 nexroute-direct-dns"
     })),
-    ...coreDnsEvents(logs)
+    ...coreDnsEvents(logs, snapshot?.coreLogTimezone)
   ].sort((a, b) => a.ended - b.ended);
 }
 function directDnsActiveEvents(snapshot) {
@@ -15627,7 +15665,10 @@ function renderRow(item, closable) {
       role: "row"
     },
     [
-      renderCell("host", [renderValue(item.host), ...item.dnsDetail ? [renderValue(item.dnsDetail, "fkp_monitoring-page__muted")] : []]),
+      renderCell("host", [
+        renderValue(item.host),
+        ...item.dnsDetail ? [renderValue(item.dnsDetail, "fkp_monitoring-page__muted")] : []
+      ]),
       renderCell("source", [renderSource(item)]),
       renderCell("route", [renderRoute(item)]),
       renderCell("network", [
@@ -15940,11 +15981,29 @@ function formatDuration2(ms) {
   return `${minutes}:${pad2(seconds3)}`;
 }
 function getConnectionDuration(connection, now) {
+  if (connection.dnsDurationMs !== void 0) {
+    return connection.dnsDurationMs;
+  }
   const finishedAt = connection.closedAt || monitoringPausedAt || now;
   return finishedAt - parseStartedAt(connection);
 }
 function formatConnectionDuration(connection) {
-  return formatDuration2(getConnectionDuration(connection, Date.now()));
+  const duration = Math.max(0, getConnectionDuration(connection, Date.now()));
+  if (!connection.dnsEvent) {
+    return formatDuration2(duration);
+  }
+  const resolution = connection.dnsDurationResolutionMs ?? 1;
+  if (duration === 0) {
+    return resolution >= 1e3 ? "<1 " + _("s") : "<" + resolution + " " + _("ms");
+  }
+  const prefix = resolution > 1 ? "\u2248" : "";
+  if (duration < 1e3 && resolution < 1e3) {
+    return prefix + Math.round(duration) + " " + _("ms");
+  }
+  if (duration < 6e4) {
+    return prefix + Number((duration / 1e3).toFixed(3)) + " " + _("s");
+  }
+  return prefix + formatDuration2(duration);
 }
 function formatBytes2(value) {
   return prettyBytes(Number.isFinite(value) ? Number(value) : 0);
@@ -15972,16 +16031,16 @@ function getTargetCellParts(connection) {
 }
 function getRoute(connection) {
   if (connection.dnsIPMatch && connection.dnsIPMatch.outcome !== "direct") {
-    const outcome = connection.dnsIPMatch.outcome;
-    if (outcome === "checking") {
+    const outcome2 = connection.dnsIPMatch.outcome;
+    if (outcome2 === "checking") {
       return { tag: "@ipmatch-checking", label: _("IP match checking") };
     }
-    if (outcome === "error") {
+    if (outcome2 === "error") {
       return { tag: "@ipmatch-error", label: _("IP match error") };
     }
     return {
       tag: "@ipmatch-fallback",
-      label: _("IP match fallback to sing-box"),
+      label: _("IP match fallback to sing-box")
     };
   }
   if (connection.dnsEvent) {
@@ -16248,6 +16307,26 @@ function renderTab(tab, label, count, active) {
     ])
   );
 }
+function getRecentDns() {
+  if (selectedRouteFilter !== DIRECT_ROUTE_TAG) {
+    return [];
+  }
+  const now = monitoringPausedAt ?? Date.now();
+  return sortConnections(
+    filterConnections(closedConnections).filter(
+      (row2) => row2.dnsEvent && row2.closedAt !== void 0 && now - row2.closedAt >= 0 && now - row2.closedAt < RECENT_DNS_WINDOW_MS
+    ),
+    "closed"
+  );
+}
+function renderActiveTabCount() {
+  renderTab(
+    document.getElementById("monitoring-tab-active"),
+    selectedRouteFilter === DIRECT_ROUTE_TAG ? _("Active + DNS (10 s)") : _("Active"),
+    filterConnections(activeConnections).length + getRecentDns().length,
+    activeTab === "active"
+  );
+}
 function renderControls() {
   const closeAllButton = document.getElementById(
     "monitoring-close-all"
@@ -16263,12 +16342,7 @@ function renderControls() {
     }
   });
   const filteredActive = filterConnections(activeConnections);
-  renderTab(
-    document.getElementById("monitoring-tab-active"),
-    _("Active"),
-    filteredActive.length,
-    activeTab === "active"
-  );
+  renderActiveTabCount();
   renderTab(
     document.getElementById("monitoring-tab-closed"),
     _("Closed"),
@@ -16314,28 +16388,17 @@ function dnsIPMatchDetail(connection) {
     generation_changed: _("Rule set generation changed"),
     ipmatch_unavailable: _("IP matcher unavailable"),
     resolver_failed: _("Real DNS resolver failed"),
-    fakeip_answer: _("FakeIP answer"),
+    fakeip_answer: _("FakeIP answer")
   };
   return [
     event.qtype === 1 ? "A" : event.qtype === 28 ? "AAAA" : "",
-    event.ips?.length
-      ? _("IP match addresses") + ": " + event.ips.join(", ")
-      : "",
+    event.ips?.length ? _("IP match addresses") + ": " + event.ips.join(", ") : "",
     event.rule ? _("IP match rule") + ": " + event.rule : "",
-    event.resolution_attempted
-      ? _("DNS resolution time") + ": " + (event.resolve_ms ?? 0) + " ms"
-      : "",
-    event.match_us !== undefined
-      ? _("IP check time") + ": " + event.match_us / 1000 + " ms"
-      : "",
-    event.reason
-      ? _("IP match reason") + ": " + (reasons[event.reason] || event.reason)
-      : "",
-  ]
-    .filter(Boolean)
-    .join(" \xB7 ");
+    event.resolution_attempted ? _("DNS resolution time") + ": " + (event.resolve_ms ?? 0) + " ms" : "",
+    event.match_us !== void 0 ? _("IP check time") + ": " + event.match_us / 1e3 + " ms" : "",
+    event.reason ? _("IP match reason") + ": " + (reasons[event.reason] || event.reason) : ""
+  ].filter(Boolean).join(" \xB7 ");
 }
-
 function toListItem(connection) {
   const source = getSource(connection);
   const route = getRoute(connection);
@@ -16374,12 +16437,7 @@ function renderConnections(options = {}) {
   }
   const closable = activeTab === "active";
   const sort = getShownSort();
-  const recentDns = closable && selectedRouteFilter === DIRECT_ROUTE_TAG ? sortConnections(
-    filterConnections(closedConnections).filter(
-      (row2) => row2.dnsEvent && row2.metadata?.network?.includes("nexroute-direct-dns") && row2.closedAt !== void 0 && (monitoringPausedAt || Date.now()) - row2.closedAt >= 0 && (monitoringPausedAt || Date.now()) - row2.closedAt < RECENT_DNS_WINDOW_MS
-    ),
-    "closed"
-  ) : [];
+  const recentDns = closable ? getRecentDns() : [];
   const dnsVisible = recentDns.length > 0 || getVisibleConnections().some((row2) => row2.dnsEvent);
   if (loading && !dnsVisible) {
     container.replaceChildren(
@@ -16917,6 +16975,8 @@ async function refreshDirectDnsHistory() {
         id,
         dnsEvent: true,
         dnsIPMatch: event.ipmatch ? event : void 0,
+        dnsDurationMs: event.durationMs,
+        dnsDurationResolutionMs: event.durationResolutionMs,
         start: new Date(event.started).toISOString(),
         closedAt: event.ended,
         lastSeenAt: Date.now(),
@@ -16965,6 +17025,9 @@ function onPageMount3() {
     void refreshDirectDnsHistory();
     if (Date.now() - lastDeviceRefresh >= 3e4) {
       void loadLocalDeviceNames();
+    }
+    if (selectedRouteFilter === DIRECT_ROUTE_TAG) {
+      renderActiveTabCount();
     }
     renderConnections();
   }, RENDER_INTERVAL_MS);
@@ -30624,7 +30687,9 @@ function addDnsOptions(section2) {
     let status = _("Could not check IP matcher availability.");
     if (result.success && typeof result.data?.installed === "boolean") {
       if (!result.data.installed) {
-        status = _("IP matcher not installed; normal Direct DNS remains available.");
+        status = _(
+          "IP matcher not installed; normal Direct DNS remains available."
+        );
       } else if (!result.data.relay) {
         status = _("Native Direct DNS relay is not installed.");
       } else if (!result.data.compatible) {
@@ -30634,7 +30699,7 @@ function addDnsOptions(section2) {
       }
     }
     this.description = ipmatchDescription + " " + status;
-    return (await this.super("load", [sectionId])) ?? this.default;
+    return await this.super("load", [sectionId]) ?? this.default;
   };
   createStaticHostsOption(section2);
   o = section2.option(
