@@ -396,6 +396,7 @@ it('reloads IPMatch from UCI and preserves both explicit switch states', async (
   expect(option.modalonly).toBe(true);
   expect(option.tab).toBe('settings');
   expect(option.isActive(sid)).toBe(true);
+  harness.uci.add('nexroute', 'settings', 'settings');
   harness.uci.set('nexroute', 'settings', 'direct_dns_ipmatch', '1');
   expect(await option.load(sid)).toBe('0');
   await section.load();
