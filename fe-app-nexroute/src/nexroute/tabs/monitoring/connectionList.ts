@@ -17,6 +17,7 @@ interface ConnectionListOptions {
 export interface ConnectionListItem {
   id: string;
   host: string;
+  dnsDetail?: string;
   sourceName: string;
   sourceDetail: string;
   system: boolean;
@@ -218,7 +219,12 @@ function renderRow(item: ConnectionListItem, closable: boolean) {
       role: 'row',
     },
     [
-      renderCell('host', [renderValue(item.host)]),
+      renderCell('host', [
+        renderValue(item.host),
+        ...(item.dnsDetail
+          ? [renderValue(item.dnsDetail, 'fkp_monitoring-page__muted')]
+          : []),
+      ]),
       renderCell('source', [renderSource(item)]),
       renderCell('route', [renderRoute(item)]),
       renderCell('network', [

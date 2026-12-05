@@ -118,7 +118,7 @@ function write_config(checked) {
         exec.log("warn", "No IPv4 address found on the LAN, so the Clash API listens on 127.0.0.1 only; set nexroute.settings.service_listen_address to choose one");
 
     let text;
-    let context = { service_address: address, native_direct_rules: [] };
+    let context = { service_address: address, native_direct_rules: [], native_ipmatch: {} };
     try {
         text = sprintf("%J\n", generator.build(context));
     }
@@ -127,14 +127,27 @@ function write_config(checked) {
     }
     let original = text;
     try {
-        text = direct_dns.prepare(text, values, context.native_direct_rules);
+        text = direct_dns.prepare(text, values, context.native_direct_rules, context.native_ipmatch);
         if (text != original)
             check(text);
     }
     catch (e) {
         direct_dns.discard_pending();
-        exec.log("warn", "Native Direct DNS unavailable; using normal DNS: " + e.message);
+        exec.log("warn", "Native Direct DNS preparation failed: " + e.message);
         text = original;
+        // A bad IP plan must not disable the established domain-only relay.
+        if (common.bool_option(values, "direct_dns_ipmatch", false)) {
+            try {
+                text = direct_dns.prepare(original, values, context.native_direct_rules, null);
+                if (text != original)
+                    check(text);
+            }
+            catch (fallback_error) {
+                direct_dns.discard_pending();
+                exec.log("warn", "Domain Direct DNS unavailable; using normal DNS: " + fallback_error.message);
+                text = original;
+            }
+        }
     }
     let unchanged = fs.readfile(path) == text;
     if (checked || !unchanged)

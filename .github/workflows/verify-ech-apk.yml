@@ -11,6 +11,7 @@ on:
       - 'luci-app-nexroute/**'
       - 'tests/**'
       - 'tools/direct-dns/**'
+      - 'nexroute-direct-dns-ipmatch/**'
       - 'build.sh'
       - 'install.sh'
       - '.github/workflows/verify-ech-apk.yml'
@@ -23,6 +24,7 @@ on:
       - 'luci-app-nexroute/**'
       - 'tests/**'
       - 'tools/direct-dns/**'
+      - 'nexroute-direct-dns-ipmatch/**'
       - 'build.sh'
       - '.github/workflows/verify-ech-apk.yml'
 
@@ -113,19 +115,24 @@ jobs:
         shell: bash
         run: |
           # Test-only version; no release is published by this workflow.
-          NEXROUTE_ALL_IN_ONE=1 NEXROUTE_ALL_IN_ONE_ARCH='aarch64_cortex-a53 x86_64' ./build.sh 2.1.8 "$PWD/test-release"
+          NEXROUTE_ALL_IN_ONE=1 NEXROUTE_ALL_IN_ONE_ARCH='aarch64_cortex-a53 x86_64' NEXROUTE_IPMATCH_ARCHES='aarch64_cortex-a53 x86_64' ./build.sh 2.1.8 "$PWD/test-release"
 
       - name: Verify APK files and checksums
         shell: bash
         run: |
           test -s test-release/nexroute_2.1.8_aarch64_cortex-a53.apk
           test -s test-release/nexroute_2.1.8_x86_64.apk
+          test -s test-release/nexroute-direct-dns-ipmatch_2.1.8_aarch64_cortex-a53.apk
+          test -s test-release/nexroute-direct-dns-ipmatch_2.1.8_x86_64.apk
+          test -s test-release/nexroute-direct-dns-ipmatch_2.1.8_aarch64_cortex-a53.ipk
+          test -s test-release/nexroute-direct-dns-ipmatch_2.1.8_x86_64.ipk
           test -s test-release/nexroute_2.1.8_all.apk
           test -s test-release/luci-app-nexroute_2.1.8_all.apk
           test -s test-release/luci-i18n-nexroute-ru_2.1.8_all.apk
           (
             cd test-release
             sha256sum nexroute_2.1.8_aarch64_cortex-a53.apk nexroute_2.1.8_x86_64.apk > APK-SHA256SUMS
+            sha256sum -c SHA256SUMS
             sha256sum -c APK-SHA256SUMS
             sha256sum -c DIRECT-DNS-SHA256SUMS
           )
@@ -145,6 +152,8 @@ jobs:
           path: |
             test-release/nexroute_2.1.8_aarch64_cortex-a53.apk
             test-release/nexroute_2.1.8_x86_64.apk
+            test-release/nexroute-direct-dns-ipmatch_*.apk
+            test-release/nexroute-direct-dns-ipmatch_*.ipk
             test-release/APK-SHA256SUMS
           retention-days: 7
           if-no-files-found: error

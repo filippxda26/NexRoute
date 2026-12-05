@@ -1970,14 +1970,31 @@ function build(context) {
     for (let section in sections)
         add_outbound_for_section(config, section);
     add_service_route_rules(config, sections);
+    let ipmatch = bool_option(settings, "direct_dns_ipmatch", false) && type(context.native_ipmatch) == "object";
+    if (ipmatch) {
+        context.native_ipmatch.Version = 1;
+        context.native_ipmatch.LocalDomain = local_resolver_domain();
+        context.native_ipmatch.DNSStrategy = option(settings, "dns_strategy", "");
+        context.native_ipmatch.Guard = slice(config.dns.rules, 0);
+        context.native_ipmatch.Sections = [];
+    }
     for (let section in sections) {
         let start = length(config.dns.rules);
+        let route_start = length(config.route.rules);
         add_route_for_section(config, section);
+        if (ipmatch)
+            push(context.native_ipmatch.Sections, {
+                Name: section[".name"], Action: option(section, "action", ""),
+                DNS: slice(config.dns.rules, start), Route: slice(config.route.rules, route_start)
+            });
         if (connections.native_direct_dns_enabled(section, settings))
             for (let i = start; i < length(config.dns.rules); i++)
                 config.dns.rules[i].__native_direct = true;
     }
+    let static_start = length(config.dns.rules);
     add_static_hosts_dns_rule(config, static_hosts);
+    if (ipmatch)
+        push(context.native_ipmatch.Guard, ...slice(config.dns.rules, static_start));
     add_fully_routed_fakeip_fallback(config, sections);
     add_source_aware_dns_fallback(config);
     add_tunnel_dns_rules(config);

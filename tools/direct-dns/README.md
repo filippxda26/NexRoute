@@ -52,3 +52,7 @@ The most recent 128 completed native DNS exchanges are kept in the private runti
 Native DNS monitoring publishes bounded snapshots of genuine in-flight requests and completed successful exchanges. The active view samples the worker's snapshot every second; short DNS requests can complete between samples and appear only in Closed. The worker publishes changes at up to two snapshots per second. Active rows disappear when the query ends or the worker snapshot is stale; only a completed exchange produces a closed-history row. DNS rows cannot be closed through Clash API controls. No traffic is delayed for monitoring.
 
 When the Direct filter is selected, the Active + DNS (10 s) counter includes in-flight Direct DNS and completed Direct DNS exchanges from the last ten seconds in both native and ordinary sing-box modes. Completed exchanges remain in their separately labelled recent-completions list and cannot be closed again. The same filters and time window apply to the count and the list. Native DNS records milliseconds and the actual TCP/UDP protocol. Ordinary Direct DNS is reconstructed from matching core logs; elapsed context timestamps provide timing when available, otherwise syslog has second-level resolution. TCP/UDP is only shown when the corresponding inbound log is present. No traffic is delayed for monitoring.
+
+## Optional IP-CIDR DNS matcher
+
+See [IPMATCH.md](IPMATCH.md) for separate packaging, supported rule semantics, fail-open behavior, testing and device benchmarks. The original domain-based native Direct DNS setting remains independent.

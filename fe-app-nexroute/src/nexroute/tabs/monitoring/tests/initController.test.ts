@@ -217,8 +217,7 @@ function activeCount() {
       .descendants()
       .find(
         (element) => element.attrs.class === 'fkp_monitoring-page__tab-count',
-      )
-      ?.textContent ?? ''
+      )?.textContent ?? ''
   );
 }
 

@@ -22,6 +22,14 @@ type dnsHistoryEvent struct {
 	Ended    int64  `json:"ended"`
 	Upload   int    `json:"upload"`
 	Download int    `json:"download"`
+	IPMatch bool `json:"ipmatch,omitempty"`
+	IPs []string `json:"ips,omitempty"`
+	Rule string `json:"rule,omitempty"`
+	Outcome string `json:"outcome,omitempty"`
+	Reason string `json:"reason,omitempty"`
+	ResolveMS int64 `json:"resolve_ms"`
+	MatchUS int64 `json:"match_us"`
+	ResolutionAttempted bool `json:"resolution_attempted,omitempty"`
 }
 
 // Track native exchanges only; fallback requests belong to sing-box.
@@ -35,7 +43,7 @@ type dnsHistory struct {
 
 // begin registers a real in-flight query before forwarding it to dnsmasq.
 // The active list is bounded independently of completed history.
-func (h *dnsHistory) begin(profile relayProfile, network string, src netip.Addr, msg []byte, started time.Time) dnsHistoryEvent {
+func (h *dnsHistory) begin(profile relayProfile, network string, src netip.Addr, msg []byte, started time.Time, ipmatch ...bool) dnsHistoryEvent {
 	name, ok := question(msg)
 	if !ok || name == healthName {
 		return dnsHistoryEvent{}
@@ -49,6 +57,7 @@ func (h *dnsHistory) begin(profile relayProfile, network string, src netip.Addr,
 		System: profile.Inbound == systemInbound, QType: qtype(msg),
 		Started: started.UnixMilli(), Upload: len(msg),
 	}
+	if len(ipmatch)>0 && ipmatch[0] { event.IPMatch=true; event.Outcome="checking" }
 	if len(h.active) < dnsHistoryLimit {
 		if h.active == nil {
 			h.active = make(map[string]dnsHistoryEvent)
@@ -68,8 +77,11 @@ func (h *dnsHistory) finish(event dnsHistoryEvent, response []byte, err error) {
 	delete(h.active, event.ID)
 	h.dirty = true
 	if err != nil {
-		return
+		if !event.IPMatch { return }
+		event.Outcome = "error"
 	}
+	// Keep the existing bounded history below its RPC size limit.
+	if len(event.Rule) > 256 { event.Rule = event.Rule[:256] }
 	event.Ended = max(event.Started, time.Now().UnixMilli())
 	event.Download = len(response)
 	if len(h.events) == dnsHistoryLimit {
@@ -124,6 +136,12 @@ func (h *dnsHistory) publish(path string) {
 	}
 	h.dirty = false
 	h.mu.Unlock()
+	// Keep complete IP lists but trim oldest events to fit the existing RPC budget.
+	budget := 128 << 10
+	for i := len(events)-1; i>=0; i-- {
+		b, _ := json.Marshal(events[i]); budget -= len(b)+1
+		if budget < 0 { events = events[i+1:]; break }
+	}
 	// Atomic and bounded, in the existing private runtime directory.
 	if err := jsonFile(path, map[string]any{
 		"pid": os.Getpid(), "updated_at": time.Now().Unix(), "events": events, "active": active,

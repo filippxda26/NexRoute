@@ -3004,3 +3004,93 @@ msgstr "мс"
 
 msgid "s"
 msgstr "с"
+
+msgid "Direct DNS IP rule checking"
+msgstr "Проверка IP-правил для Direct DNS"
+
+msgid "Check real DNS answers against IP-CIDR rules and supported Direct IP rule sets before forwarding the query to sing-box. Requires the separately installed nexroute-direct-dns-ipmatch component. Unsupported rules are handled by the core."
+msgstr "Проверять реальные DNS-ответы на соответствие правилам IP-CIDR и поддерживаемым IP-наборам Direct до передачи запроса в sing-box. Требуется отдельно установленный компонент nexroute-direct-dns-ipmatch. Неподдерживаемые правила обрабатываются ядром."
+
+msgid "IP matcher available; apply settings to activate."
+msgstr "Компонент IP-проверки доступен; примените настройки для активации."
+
+msgid "IP matcher not installed; normal Direct DNS remains available."
+msgstr "Компонент IP-проверки не установлен; обычный Direct DNS остаётся доступным."
+
+msgid "Native Direct DNS relay is not installed."
+msgstr "Ретранслятор Native Direct DNS не установлен."
+
+msgid "Could not check IP matcher availability."
+msgstr "Не удалось проверить доступность компонента IP-проверки."
+
+msgid "IP match fallback to sing-box"
+msgstr "IP-проверка: передано в sing-box"
+
+msgid "IP match error"
+msgstr "IP-проверка: ошибка"
+
+msgid "IP match checking"
+msgstr "IP-проверка: выполняется"
+
+msgid "IP match addresses"
+msgstr "Полученные IP-адреса"
+
+msgid "IP match rule"
+msgstr "Правило IP-проверки"
+
+msgid "IP match reason"
+msgstr "Причина IP-проверки"
+
+msgid "DNS resolution time"
+msgstr "Время разрешения DNS"
+
+msgid "IP check time"
+msgstr "Время проверки IP"
+
+msgid "All addresses match Direct"
+msgstr "Все адреса соответствуют Direct"
+
+msgid "No matching IP rule"
+msgstr "Нет совпавшего IP-правила"
+
+msgid "Unsupported or unavailable rule"
+msgstr "Неподдерживаемое или недоступное правило"
+
+msgid "Higher priority section matched"
+msgstr "Совпала вышестоящая секция"
+
+msgid "Explicit DNS rule matched"
+msgstr "Совпало явное правило DNS"
+
+msgid "Reserved or static DNS record"
+msgstr "Зарезервированная или статическая DNS-запись"
+
+msgid "Local DNS zone"
+msgstr "Локальная зона DNS"
+
+msgid "No eligible IP rule"
+msgstr "Нет подходящего IP-правила"
+
+msgid "Unsupported DNS response"
+msgstr "Неподдерживаемый DNS-ответ"
+
+msgid "Unsupported DNS question"
+msgstr "Неподдерживаемый DNS-запрос"
+
+msgid "Mixed Direct sections"
+msgstr "Совпадения в разных секциях Direct"
+
+msgid "Rule set generation changed"
+msgstr "Изменилось поколение набора правил"
+
+msgid "IP matcher unavailable"
+msgstr "Компонент IP-проверки недоступен"
+
+msgid "Real DNS resolver failed"
+msgstr "Ошибка разрешения через реальный DNS"
+
+msgid "FakeIP answer"
+msgstr "Получен FakeIP"
+
+msgid "IP matcher and relay versions are incompatible."
+msgstr "Версии компонента IP-проверки и ретранслятора несовместимы."

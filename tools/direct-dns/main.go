@@ -452,7 +452,7 @@ func serveTCP(l *net.TCPListener, p profile, mark int, slots chan struct{}) {
 		}()
 	}
 }
-func main() {
+func relayMain() {
 	if len(os.Args) > 1 && os.Args[1] == "integrated" {
 		if err := integratedMain(os.Args[2:]); err != nil {
 			log.Fatal(err)

@@ -114,3 +114,34 @@ describe('Native Direct DNS active snapshots', () => {
     expect(directDnsActiveEvents({ events: [completed] })).toEqual([]);
   });
 });
+
+describe('IPMatch history', () => {
+  it('preserves fallback evidence and IP details without inventing addresses', () => {
+    const event = {
+      id: 'ip-1',
+      domain: 'example.test',
+      network: 'udp',
+      system: false,
+      started: 100,
+      ended: 110,
+      qtype: 28,
+      ipmatch: true,
+      ips: ['2001:db8::1', '2001:db8::2'],
+      rule: 'direct/geoip',
+      outcome: 'fallback' as const,
+      reason: 'mixed_sections',
+      resolve_ms: 8,
+      match_us: 42,
+    };
+    expect(directDnsEvents({ events: [event] })[0]).toMatchObject({
+      ...event,
+      id: 'relay:ip-1',
+      network: 'dns/udp · nexroute-direct-dns',
+    });
+    expect(
+      directDnsActiveEvents({
+        active: [{ ...event, ended: 0, outcome: 'checking' }],
+      })[0],
+    ).toMatchObject({ ipmatch: true, outcome: 'checking', qtype: 28 });
+  });
+});

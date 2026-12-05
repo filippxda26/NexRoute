@@ -8,6 +8,7 @@ on:
       - 'build.sh'
       - 'tests/**'
       - 'tools/direct-dns/**'
+      - 'nexroute-direct-dns-ipmatch/**'
       # The packaging checks read the LuCI app's package scripts and bundle.
       - 'luci-app-nexroute/**'
       - '.github/workflows/build.yml'
@@ -21,6 +22,7 @@ on:
       - 'build.sh'
       - 'tests/**'
       - 'tools/direct-dns/**'
+      - 'nexroute-direct-dns-ipmatch/**'
       - 'luci-app-nexroute/**'
       - '.github/workflows/build.yml'
       - '.github/workflows/backend-ci.yml'
@@ -72,7 +74,11 @@ jobs:
 
       - name: Test native Direct DNS
         working-directory: tools/direct-dns
-        run: go test -race ./...
+        run: |
+          go test -race ./...
+          go test -tags ipmatch ./...
+          go build -tags ipmatch -o /tmp/nexroute-direct-dns-ipmatch .
+          go test -run '^$' -bench '^BenchmarkIPMatch' -benchmem ./...
 
       - name: Validate native DNS nftables rules in an isolated namespace
         working-directory: tools/direct-dns

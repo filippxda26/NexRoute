@@ -1,16 +1,22 @@
 #!/bin/sh
 # Select exactly one prebuilt helper for the target APK architecture.
 set -eu
-[ "$#" = 3 ] || { echo "Usage: $0 <apk-arch> <asset-dir> <destination>" >&2; exit 2; }
-arch=$1
-assets=$2
-dest=$3
+if [ "$#" = 2 ] && [ "$1" = "--target" ]; then
+    arch=$2
+    target_only=1
+else
+    [ "$#" = 3 ] || { echo "Usage: $0 <apk-arch> <asset-dir> <destination> | --target <arch>" >&2; exit 2; }
+    arch=$1
+    assets=$2
+    dest=$3
+    target_only=0
+fi
 case "$arch" in
     x86_64) target=amd64 ;;
     i386_pentium4|x86) target=386 ;;
     aarch64|aarch64_*) target=arm64 ;;
     arm_cortex-a*|armv7*|armhf) target=armv7 ;;
-    armv6*) target=armv6 ;;
+    armv6*|arm_arm1176jzf-s_vfp) target=armv6 ;;
     armv5*|arm_arm926ej-s) target=armv5 ;;
     mipsel|mipsel_*) target=mipsle-softfloat ;;
     mips|mips_*) target=mips-softfloat ;;
@@ -20,6 +26,7 @@ case "$arch" in
     loongarch64|loongarch64_*) target=loong64 ;;
     *) echo "Unsupported native DNS architecture: $arch" >&2; exit 1 ;;
 esac
+if [ "$target_only" = 1 ]; then printf '%s\n' "$target"; exit 0; fi
 version=$(cat "$assets/version")
 case "$version" in
     ""|*[!0-9.]*) echo "Invalid helper version" >&2; exit 1 ;;

@@ -1716,6 +1716,7 @@ var NexRoute;
     AvailableMethods2["CLASH_API"] = "clash_api";
     AvailableMethods2["CLASH_SUMMARY"] = "clash_summary";
     AvailableMethods2["DIRECT_DNS_HISTORY"] = "direct_dns_history";
+    AvailableMethods2["DIRECT_DNS_IPMATCH_STATUS"] = "direct_dns_ipmatch_status";
     AvailableMethods2["ENABLE"] = "enable";
     AvailableMethods2["DISABLE"] = "disable";
     AvailableMethods2["SHOW_CONFIG"] = "show_config";
@@ -15626,7 +15627,7 @@ function renderRow(item, closable) {
       role: "row"
     },
     [
-      renderCell("host", [renderValue(item.host)]),
+      renderCell("host", [renderValue(item.host), ...item.dnsDetail ? [renderValue(item.dnsDetail, "fkp_monitoring-page__muted")] : []]),
       renderCell("source", [renderSource(item)]),
       renderCell("route", [renderRoute(item)]),
       renderCell("network", [
@@ -15970,6 +15971,19 @@ function getTargetCellParts(connection) {
   };
 }
 function getRoute(connection) {
+  if (connection.dnsIPMatch && connection.dnsIPMatch.outcome !== "direct") {
+    const outcome = connection.dnsIPMatch.outcome;
+    if (outcome === "checking") {
+      return { tag: "@ipmatch-checking", label: _("IP match checking") };
+    }
+    if (outcome === "error") {
+      return { tag: "@ipmatch-error", label: _("IP match error") };
+    }
+    return {
+      tag: "@ipmatch-fallback",
+      label: _("IP match fallback to sing-box"),
+    };
+  }
   if (connection.dnsEvent) {
     return { tag: DIRECT_ROUTE_TAG, label: _("Direct") };
   }
@@ -16027,6 +16041,7 @@ function getSearchValues(connection) {
   return [
     connection.id,
     target2.primary,
+    dnsIPMatchDetail(connection),
     getNetwork(connection),
     getRoute(connection)?.label || "",
     formatConnectionDuration(connection),
@@ -16036,6 +16051,8 @@ function getSearchValues(connection) {
   ].filter(Boolean);
 }
 function getDestinationIpFamily(connection) {
+  if (connection.dnsIPMatch?.qtype === 1) return "v4";
+  if (connection.dnsIPMatch?.qtype === 28) return "v6";
   const metadata = connection.metadata;
   const addresses = connection.dnsEvent ? [metadata?.sourceIP] : [metadata?.destinationIP, metadata?.host];
   for (const address of addresses) {
@@ -16278,12 +16295,54 @@ function renderControls() {
     searchIcon.replaceChildren(renderSearchIcon24());
   }
 }
+function dnsIPMatchDetail(connection) {
+  const event = connection.dnsIPMatch;
+  if (!event) return "";
+  const reasons = {
+    all_addresses_match: _("All addresses match Direct"),
+    no_match: _("No matching IP rule"),
+    unknown_rule: _("Unsupported or unavailable rule"),
+    higher_priority_rule: _("Higher priority section matched"),
+    section_route_rule: _("Higher priority section matched"),
+    section_dns_rule: _("Explicit DNS rule matched"),
+    reserved_or_static_dns: _("Reserved or static DNS record"),
+    local_zone: _("Local DNS zone"),
+    no_ip_candidate: _("No eligible IP rule"),
+    unsupported_dns_response: _("Unsupported DNS response"),
+    unsupported_question: _("Unsupported DNS question"),
+    mixed_sections: _("Mixed Direct sections"),
+    generation_changed: _("Rule set generation changed"),
+    ipmatch_unavailable: _("IP matcher unavailable"),
+    resolver_failed: _("Real DNS resolver failed"),
+    fakeip_answer: _("FakeIP answer"),
+  };
+  return [
+    event.qtype === 1 ? "A" : event.qtype === 28 ? "AAAA" : "",
+    event.ips?.length
+      ? _("IP match addresses") + ": " + event.ips.join(", ")
+      : "",
+    event.rule ? _("IP match rule") + ": " + event.rule : "",
+    event.resolution_attempted
+      ? _("DNS resolution time") + ": " + (event.resolve_ms ?? 0) + " ms"
+      : "",
+    event.match_us !== undefined
+      ? _("IP check time") + ": " + event.match_us / 1000 + " ms"
+      : "",
+    event.reason
+      ? _("IP match reason") + ": " + (reasons[event.reason] || event.reason)
+      : "",
+  ]
+    .filter(Boolean)
+    .join(" \xB7 ");
+}
+
 function toListItem(connection) {
   const source = getSource(connection);
   const route = getRoute(connection);
   return {
     id: connection.id,
     host: getTargetCellParts(connection).primary,
+    dnsDetail: dnsIPMatchDetail(connection),
     sourceName: source.name,
     sourceDetail: source.detail,
     system: source.kind === "system",
@@ -16831,6 +16890,7 @@ async function refreshDirectDnsHistory() {
       activeConnections.set(id, {
         id,
         dnsEvent: true,
+        dnsIPMatch: event.ipmatch ? event : void 0,
         start: new Date(event.started).toISOString(),
         lastSeenAt: Date.now(),
         upload: event.upload,
@@ -16856,6 +16916,7 @@ async function refreshDirectDnsHistory() {
       closedConnections.set(id, {
         id,
         dnsEvent: true,
+        dnsIPMatch: event.ipmatch ? event : void 0,
         start: new Date(event.started).toISOString(),
         closedAt: event.ended,
         lastSeenAt: Date.now(),
@@ -30542,6 +30603,39 @@ function addDnsOptions(section2) {
   );
   o.default = "0";
   o.rmempty = false;
+  const ipmatchDescription = _(
+    "Check real DNS answers against IP-CIDR rules and supported Direct IP rule sets before forwarding the query to sing-box. Requires the separately installed nexroute-direct-dns-ipmatch component. Unsupported rules are handled by the core."
+  );
+  o = section2.option(
+    form.Flag,
+    "direct_dns_ipmatch",
+    _("Direct DNS IP rule checking"),
+    ipmatchDescription
+  );
+  o.default = "0";
+  o.rmempty = false;
+  o.load = async function(sectionId) {
+    const result = await callBaseMethod(
+      NexRoute.AvailableMethods.DIRECT_DNS_IPMATCH_STATUS,
+      [],
+      "/usr/bin/nexroute",
+      { timeout: 5e3 }
+    );
+    let status = _("Could not check IP matcher availability.");
+    if (result.success && typeof result.data?.installed === "boolean") {
+      if (!result.data.installed) {
+        status = _("IP matcher not installed; normal Direct DNS remains available.");
+      } else if (!result.data.relay) {
+        status = _("Native Direct DNS relay is not installed.");
+      } else if (!result.data.compatible) {
+        status = _("IP matcher and relay versions are incompatible.");
+      } else {
+        status = _("IP matcher available; apply settings to activate.");
+      }
+    }
+    this.description = ipmatchDescription + " " + status;
+    return (await this.super("load", [sectionId])) ?? this.default;
+  };
   createStaticHostsOption(section2);
   o = section2.option(
     form.Value,
