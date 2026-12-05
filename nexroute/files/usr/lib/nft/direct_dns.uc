@@ -29,8 +29,8 @@ function availability() {
     let installed = executable(IPMATCH);
     let relay = executable(BIN);
     let compatible = installed && relay &&
-        trim(exec.output([ IPMATCH, "--protocol-version" ]) ?? "") == "1" &&
-        trim(exec.output([ BIN, "integrated", "ipmatch-version" ]) ?? "") == "1";
+        trim(exec.output([ IPMATCH, "--protocol-version" ]) ?? "") == "2" &&
+        trim(exec.output([ BIN, "integrated", "ipmatch-version" ]) ?? "") == "2";
     return { installed, relay, compatible };
 }
 
@@ -44,10 +44,10 @@ function candidate(rule) {
 }
 
 function has_ip_candidate(plan) {
-    if (plan?.Version != 1)
+    if (plan?.Version != 2)
         return false;
     for (let section in plan.Sections ?? [])
-        if (section.Action == "direct")
+        if (section.Action == "direct" && section.Enabled == true)
             for (let rule in section.Route ?? [])
                 if (candidate(rule))
                     return true;
@@ -73,9 +73,8 @@ function stage(config, interval) {
 
 function prepare(text, settings, direct_rules, ipmatch) {
     fs.unlink(PENDING);
-    // The generator has already applied the per-section setting and global default.
-    let ip_enabled = common.bool_option(settings, "direct_dns_ipmatch", false) &&
-        has_ip_candidate(ipmatch) && availability().compatible;
+    // The generator has already selected the opted-in Direct sections.
+    let ip_enabled = has_ip_candidate(ipmatch) && availability().compatible;
     if (length(direct_rules ?? []) == 0 && !ip_enabled)
         return text;
     let config = common.parse_json(text);

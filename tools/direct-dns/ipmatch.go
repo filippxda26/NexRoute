@@ -22,7 +22,7 @@ import (
 )
 
 const ipmatchBinary = "/usr/bin/nexroute-direct-dns-ipmatch"
-const ipmatchProtocol = 1
+const ipmatchProtocol = 2
 func printlnProtocolVersion(){fmt.Println(ipmatchProtocol)}
 const maxIPMatchMessage = 256 << 10
 const maxIPPrefixes = 500000
@@ -36,6 +36,7 @@ type ipMatchPlan struct {
 }
 type ipMatchSection struct {
 	Name, Action string
+	Enabled bool
 	DNS, Route []object
 }
 type ipMatchRequest struct {
@@ -199,7 +200,7 @@ func compileIPRule(o object,dns bool) ipCompiledRule {
 	if dns&&len(c.tags)>0&&o["rule_set_domain_only"]!=true{c.valid=false}
 	return c
 }
-type ipCompiledSection struct { name, action string; dns,route []ipCompiledRule }
+type ipCompiledSection struct { name, action string; enabled bool; dns,route []ipCompiledRule }
 type ipMatcher struct {
 	plan *ipMatchPlan
 	guard []ipCompiledRule
@@ -223,9 +224,49 @@ func ipPlanLastCandidate(p *ipMatchPlan)int {
 		for _,c:=range objects(o["rules"]){if possible(c){return true}}
 		return false
 	}
-	for i:=len(p.Sections)-1;i>=0;i--{s:=p.Sections[i];if s.Action=="direct"{for _,o:=range s.Route{if possible(o){return i}}}}
+	for i:=len(p.Sections)-1;i>=0;i--{s:=p.Sections[i];if s.Action=="direct"&&s.Enabled{for _,o:=range s.Route{if possible(o){return i}}}}
 	return -1
 }
+// Generated route rules are flat or a two-child AND. Use only a
+// supported candidate's source conditions to select relay capture profiles.
+func applyIPMatchCapture(pr *relayProfile, raw object) {
+	r := compileIPRule(raw, false)
+	var sources []string
+	var hasIP bool
+	var walk func(ipCompiledRule) bool
+	walk = func(c ipCompiledRule) bool {
+		if !c.valid || !ipInbound(stringsOf(c.raw["inbound"]), *pr, false) { return false }
+		if macs := stringsOf(c.raw["source_mac_address"]); len(macs) > 0 {
+			if !hasMAC(macs, pr.MAC) { return false }
+		}
+		if ips := stringsOf(c.raw["source_ip_cidr"]); len(ips) > 0 {
+			// Generated AND rules have at most one source-CIDR group.
+			if len(sources) > 0 { return false }
+			sources = ips
+		}
+		if c.index.nonempty() || len(c.tags)>0 { hasIP = true }
+		for _, child := range c.children { if !walk(child) { return false } }
+		return true
+	}
+	if !walk(r) || !hasIP { return }
+	if len(sources)==0 {
+		pr.CaptureAll = true
+		return
+	}
+	// MAC conditions were already checked for this profile. A CIDR still
+	// constrains the profile rather than widening it to all devices.
+	for _, value := range sources {
+		p, err := netip.ParsePrefix(value)
+		if err != nil {
+			a, err := netip.ParseAddr(value)
+			if err != nil { continue }
+			p = netip.PrefixFrom(a, a.BitLen())
+		}
+		cidr := p.Masked().String()
+		if !has(pr.CaptureCIDRs, cidr) { pr.CaptureCIDRs = append(pr.CaptureCIDRs, cidr) }
+	}
+}
+
 func newIPMatcher(p relayPlan) (*ipMatcher,error) {
 	if !ipPlanHasCandidate(p.IPMatch){return nil,errors.New("no IP candidate")}
 	m:=&ipMatcher{plan:p.IPMatch,paths:map[string]string{}}
@@ -238,7 +279,7 @@ func newIPMatcher(p relayPlan) (*ipMatcher,error) {
 	if len(m.paths)>4096{return nil,errors.New("too many sets")}
 	for _,r:=range m.plan.Guard{m.guard=append(m.guard,compileIPRule(r,true))}
 	for _,s:=range m.plan.Sections{
-		c:=ipCompiledSection{name:s.Name,action:s.Action}
+		c:=ipCompiledSection{name:s.Name,action:s.Action,enabled:s.Enabled}
 		for _,r:=range s.DNS{c.dns=append(c.dns,compileIPRule(r,true))}
 		for _,r:=range s.Route{c.route=append(c.route,compileIPRule(r,false))}
 		m.sections=append(m.sections,c)
@@ -385,7 +426,7 @@ func (m *ipMatcher) decision(req ipMatchRequest)(out ipMatchResult){
 				case ipUnknown:out.Rule=s.name;out.Reason="unknown_rule";return
 				case ipYes:out.Rule=s.name;out.Reason="section_route_rule";return
 				case ipPending:
-					if s.action=="direct"&&e.fresh(){out.Probe=true;out.Reason="candidate";return}
+					if s.action=="direct"&&s.enabled&&e.fresh(){out.Probe=true;out.Reason="candidate";return}
 				}
 			}
 		}
@@ -405,7 +446,7 @@ func (m *ipMatcher) decision(req ipMatchRequest)(out ipMatchResult){
 				h:=e.match(r,a,false)
 				if h.state==ipNo{continue}
 				if h.state!=ipYes{out.Rule=s.name;out.Reason="unknown_rule";return}
-				if s.action!="direct"||h.identity==""{out.Rule=s.name;out.Reason="higher_priority_rule";return}
+				if s.action!="direct"||!s.enabled||h.identity==""{out.Rule=s.name;out.Reason="higher_priority_rule";return}
 				matched=i
 				label:=s.name+"/"+h.identity
 				if !has(rules,label){rules=append(rules,label)}

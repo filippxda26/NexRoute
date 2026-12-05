@@ -492,11 +492,19 @@ t.test("IPMatch exports ordered sections including IP-only rules without changin
     let off = { service_address: "127.0.0.1", native_direct_rules: [], native_ipmatch: {} };
     let baseline = generator.build(off);
     t.eq(off.native_ipmatch, {});
+    // The old experimental global setting must never opt in any section.
     fixture.seed({ settings: { ...DNS, direct_dns_ipmatch: "1", static_hosts_text: "192.0.2.1 pinned.example" }, section: sections });
+    let old = { service_address: "127.0.0.1", native_direct_rules: [], native_ipmatch: {} };
+    t.eq(generator.build(old), baseline);
+    t.eq(old.native_ipmatch, {});
+    sections[1].direct_dns_ipmatch = "1";
+    sections[0].direct_dns_ipmatch = "1";
+    fixture.seed({ settings: { ...DNS, static_hosts_text: "192.0.2.1 pinned.example" }, section: sections });
     let on = { service_address: "127.0.0.1", native_direct_rules: [], native_ipmatch: {} };
     let config = generator.build(on);
     t.eq(config, baseline, "the native plan is not a new core policy");
-    t.eq(on.native_ipmatch.Version, 1);
+    t.eq(on.native_ipmatch.Version, 2);
+    t.eq(map(on.native_ipmatch.Sections, (s) => s.Enabled), [ false, true, false ]);
     t.eq(map(on.native_ipmatch.Sections, (s) => s.Name), [ "block", "direct", "proxy" ]);
     t.eq(length(on.native_ipmatch.Sections[0].DNS), 0);
     t.ok(length(filter(on.native_ipmatch.Sections[0].Route, (r) => q.has(r.ip_cidr, "192.0.2.0/25"))) > 0);
