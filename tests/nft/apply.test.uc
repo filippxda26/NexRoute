@@ -567,4 +567,63 @@ t.test("Direct IP conditions leave IPv4 and IPv6 packets outside TProxy", () => 
     has(lines, T + "priority_rules iifname @nexroute_interfaces ip6 daddr != @localv6 ip6 daddr != 2001:2::/112 ip6 daddr @nexroute_rule_native_direct_subnets6 counter accept");
 });
 
+t.test("domain-only full Direct gets client-scoped timeout sets at section priority", () => {
+    let lines = script_lines({ section: [
+        { ".name": "earlier", action: "block", destinations: "8.8.8.8" },
+        { ".name": "domains", action: "direct", direct_ipmatch: "1", destinations: "example.com" },
+        { ".name": "later", action: "block", destinations: "1.1.1.1" }
+    ] });
+    has(lines, "add set inet NexRouteTable nexroute_rule_domains_dns4 { type ipv4_addr . ipv4_addr; flags timeout; size 4096; }");
+    has(lines, "add set inet NexRouteTable nexroute_rule_domains_dns_mac6 { type ether_addr . ipv6_addr; flags timeout; size 4096; }");
+    let dynamic = T + "priority_rules iifname @nexroute_interfaces ip daddr != @localv4 ip daddr != 198.18.0.0/16 meta l4proto @direct_transport_active ip saddr . ip daddr @nexroute_rule_domains_dns4 counter accept";
+    has(lines, dynamic);
+    before(lines, T + "priority_rules iifname @nexroute_interfaces ip daddr != @localv4 ip daddr @nexroute_rule_earlier_subnets meta mark set 0x04000000 counter accept", dynamic, "earlier IP rules keep priority");
+    before(lines, dynamic, T + "priority_rules iifname @nexroute_interfaces ip daddr != @localv4 ip daddr @nexroute_rule_later_subnets meta mark set 0x04000000 counter accept", "Direct before later rules");
+    let off = script_lines({ section: [ { ".name": "domains", action: "direct", direct_ipmatch: "0", destinations: "example.com" } ] });
+    lacks(off, "nexroute_rule_domains_dns4");
+});
+
+t.test("native transport labels only matches of opted-in Direct sections", () => {
+    let sections = [
+        { ".name": "ordinary", action: "direct", destinations: "9.9.9.9" },
+        { ".name": "bypass", action: "bypass", destinations: "4.4.4.4" },
+        { ".name": "selected", action: "direct", direct_ipmatch: "1", destinations: "8.8.8.8 example.com" },
+        { ".name": "disabled", action: "direct", enabled: "0", direct_ipmatch: "1", destinations: "1.1.1.1" },
+        { ".name": "proxy", action: "connection", destinations: "0.0.0.0/0" }
+    ];
+    let lines = script_lines({ section: sections });
+    let mark = "ct mark set ct mark | 0x40000000";
+    let marked = filter(lines, (line) => index(line, mark) >= 0);
+    t.ok(length(marked) > 0);
+    for (let line in marked)
+        t.ok(index(line, "@nexroute_rule_selected_") >= 0, "mark must require an opted-in destination: " + line);
+    lacks(lines, "nexroute_rule_ordinary_dns4");
+    lacks(lines, "nexroute_rule_bypass_dns4");
+    lacks(lines, "nexroute_rule_disabled_dns4");
+    sections[2].direct_ipmatch = "0";
+    // Keep legacy DNS enabled: it must not activate transport rules.
+    sections[2].direct_dns_native = "1";
+    let off = script_lines({ section: sections });
+    lacks(off, "direct_transport_active");
+    lacks(off, "0x40000000");
+});
+
+t.test("device-wide and port-only Direct do not mark arbitrary destinations", () => {
+    let lines = script_lines({ section: [
+        { ".name": "whole_device", action: "direct", direct_ipmatch: "1",
+            fully_routed_ips: [ "192.168.1.42/32" ] },
+        { ".name": "port_only", action: "direct", direct_ipmatch: "1", ports: [ "443" ] },
+        { ".name": "destination", action: "direct", direct_ipmatch: "1", destinations: "8.8.8.8" }
+    ] });
+    let mark = "ct mark set ct mark | 0x40000000";
+    lacks(lines, "@nexroute_rule_whole_device_fully_sources ip daddr != @localv4 ip daddr != 198.18.0.0/16 ct state");
+    lacks(lines, "@nexroute_rule_port_only_ports ct state");
+    has(lines, T + "priority_rules iifname @nexroute_interfaces ip saddr @nexroute_rule_whole_device_fully_sources ip daddr != @localv4 ip daddr != 198.18.0.0/16 counter accept");
+    has(lines, T + "priority_rules iifname @nexroute_interfaces ip daddr != @localv4 ip daddr != 198.18.0.0/16 tcp dport @nexroute_rule_port_only_ports counter accept");
+    let marked = filter(lines, (line) => index(line, mark) >= 0);
+    t.ok(length(marked) > 0);
+    for (let line in marked)
+        t.ok(index(line, "_dns") >= 0 || index(line, "@nexroute_rule_destination_subnets") >= 0, line);
+});
+
 t.done();

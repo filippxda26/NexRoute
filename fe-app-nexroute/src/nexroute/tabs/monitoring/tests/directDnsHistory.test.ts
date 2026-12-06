@@ -139,9 +139,9 @@ describe('IPMatch history', () => {
       { ...direct, id: 'relay:direct', network: 'dns/udp · direct_ipmatch' },
       { ...error, id: 'relay:error', network: 'dns/udp · direct_ipmatch' },
     ]);
-    expect(
-      directDnsActiveEvents({ active: [{ ...event, ended: 0 }] }),
-    ).toEqual([]);
+    expect(directDnsActiveEvents({ active: [{ ...event, ended: 0 }] })).toEqual(
+      [],
+    );
     expect(
       directDnsActiveEvents({
         active: [{ ...event, ended: 0, outcome: 'checking' }],

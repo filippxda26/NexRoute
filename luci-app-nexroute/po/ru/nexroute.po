@@ -3002,8 +3002,8 @@ msgstr "мс"
 msgid "s"
 msgstr "с"
 
-msgid "Resolve DNS through the router system DNS when a domain matches Direct rules or all returned IP addresses match supported IP rules of the section. Unsupported rules and ambiguous answers are handled by sing-box. Compact NexRoute APKs include both DNS components."
-msgstr "Возвращает реальные IP-адреса доменов в обход sing-box, если домен или все полученные адреса соответствуют правилам Direct. В остальных случаях запрос обрабатывает sing-box."
+msgid "For matching rules of this Direct section only, resolve through system DNS and bypass sing-box for subsequent TCP/UDP connections to verified addresses. Other traffic retains its normal routing. Temporary rules are scoped to the client and DNS lifetime; unsupported or detected conflicting answers fall back to sing-box."
+msgstr "Только для совпавших правил этой секции Direct разрешает домены через системный DNS и направляет последующие TCP/UDP-соединения с проверенными IP-адресами в обход sing-box. Остальной трафик сохраняет обычную маршрутизацию. Временные правила привязаны к устройству и сроку действия DNS-ответа; неподдерживаемые и обнаруженные конфликтующие ответы обрабатывает sing-box."
 
 msgid "IP matcher available; apply settings to activate."
 msgstr "Компонент IP-проверки доступен; примените настройки для активации."
@@ -3085,3 +3085,6 @@ msgstr "Получен FakeIP"
 
 msgid "IP matcher and relay versions are incompatible."
 msgstr "Версии компонента IP-проверки и ретранслятора несовместимы."
+
+msgid "Native transport bypass unavailable"
+msgstr "Полный обход соединения недоступен"

@@ -503,7 +503,7 @@ t.test("IPMatch exports ordered sections including IP-only rules without changin
     let on = { service_address: "127.0.0.1", native_direct_rules: [], native_ipmatch: {} };
     let config = generator.build(on);
     t.eq(config, baseline, "the native plan is not a new core policy");
-    t.eq(on.native_ipmatch.Version, 2);
+    t.eq(on.native_ipmatch.Version, 3);
     // Legacy per-section opt-ins remain effective until the UI migrates them.
     delete sections[1].direct_ipmatch;
     sections[1].direct_dns_ipmatch = "1";

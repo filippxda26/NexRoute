@@ -296,3 +296,33 @@ func BenchmarkIPMatchForward(b *testing.B){
 		})
 	}
 }
+
+func TestIPMatchDomainFullBypass(t *testing.T) {
+	d := ipTestSection("domains", "direct", object{"domain_suffix": "example.test"})
+	d.DNS = []object{{"domain_suffix": "example.test", "action": "route", "server": "dnsmasq-server"}}
+	m := ipTestMatcher(t, ipTestPlan(d))
+	if !m.decision(ipTestRequest("example.test", 1)).Probe { t.Fatal("domain-only plan not captured") }
+	out := m.decision(ipTestRequest("example.test", 1, "8.8.8.8"))
+	if !out.Direct || out.Section != "domains" { t.Fatal(out) }
+	if m.decision(ipTestRequest("other.test", 1, "8.8.8.8")).Direct { t.Fatal("unmatched name accepted") }
+	earlier := ipTestSection("block", "block", object{"ip_cidr": "8.8.8.0/24"})
+	m = ipTestMatcher(t, ipTestPlan(earlier, d))
+	if m.decision(ipTestRequest("example.test", 1, "8.8.8.8")).Direct { t.Fatal("earlier IP block bypassed") }
+}
+
+func TestIPMatchCNAMEChain(t *testing.T) {
+	q:=query("example.test",1)
+	r:=append([]byte(nil),q...)
+	r[2],r[3]=0x81,0x80
+	binary.BigEndian.PutUint16(r[6:8],2)
+	alias:=[]byte{5,'a','l','i','a','s',4,'t','e','s','t',0}
+	r=append(r,0xc0,0x0c,0,5,0,1,0,0,0,20,0,byte(len(alias)))
+	r=append(r,alias...)
+	r=append(r,alias...)
+	r=append(r,0,1,0,1,0,0,0,60,0,4,8,8,8,8)
+	ips,ttl,_,err:=nativeAnswer(q,r)
+	if err!=nil||len(ips)!=1||ips[0].String()!="8.8.8.8"||ttl!=20*time.Second{t.Fatal(ips,ttl,err)}
+	bad:=append([]byte(nil),r...)
+	bad[len(q)+12+len(alias)+1]='x'
+	if _,e:=ipAnswerIPs(q,bad);e==nil{t.Fatal("unrelated owner accepted")}
+}

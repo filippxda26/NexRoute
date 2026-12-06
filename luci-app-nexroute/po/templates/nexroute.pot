@@ -4136,7 +4136,7 @@ msgid "s"
 msgstr ""
 
 #: fe-app-nexroute/src/nexroute/tabs/sections/form.ts
-msgid "Resolve DNS through the router system DNS when a domain matches Direct rules or all returned IP addresses match supported IP rules of the section. Unsupported rules and ambiguous answers are handled by sing-box. Compact NexRoute APKs include both DNS components."
+msgid "For matching rules of this Direct section only, resolve through system DNS and bypass sing-box for subsequent TCP/UDP connections to verified addresses. Other traffic retains its normal routing. Temporary rules are scoped to the client and DNS lifetime; unsupported or detected conflicting answers fall back to sing-box."
 msgstr ""
 
 msgid "IP matcher available; apply settings to activate."
@@ -4218,4 +4218,8 @@ msgid "FakeIP answer"
 msgstr ""
 
 msgid "IP matcher and relay versions are incompatible."
+msgstr ""
+
+#: fe-app-nexroute/src/nexroute/tabs/monitoring/initController.ts
+msgid "Native transport bypass unavailable"
 msgstr ""
