@@ -818,9 +818,9 @@ describe('Native Direct DNS active monitoring', () => {
   });
 });
 
-describe('Native transport is not monitored', () => {
-  it('ignores legacy conntrack snapshots in active and closed views', async () => {
-    answerWith(connection('a'));
+describe('Native Direct transport monitoring', () => {
+  it('keeps native flows separate from Clash, excludes close actions, and records observed closure', async () => {
+    answerWith(connection('proxy', { chains: ['proxy'] }));
     const flow = {
       id: '42',
       sourceIP: '192.168.1.101',
@@ -828,6 +828,8 @@ describe('Native transport is not monitored', () => {
       sourcePort: '54321',
       destinationPort: '443',
       network: 'tcp',
+      upload: 100,
+      download: 200,
     };
     mocks.directDnsHistory.mockResolvedValue({
       success: true,
@@ -835,9 +837,18 @@ describe('Native transport is not monitored', () => {
     });
     await openMonitoring();
     choose('monitoring-route-filter', 'direct-out');
-    expect(hosts()).toEqual(['a.example.com']);
+    expect(hosts()).toEqual(['85.175.96.254']);
     expect(activeCount()).toBe('1');
-    answerWith();
+    expect(rows()[0].textContent).toContain('Direct');
+    expect(rows()[0].textContent).not.toContain('Direct (native)');
+    expect(optionTexts('monitoring-route-filter')).toEqual([
+      'All routes',
+      'Direct',
+      'proxy',
+    ]);
+    expect(byId('monitoring-close-all').disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(hosts()).toEqual(['85.175.96.254']);
     mocks.directDnsHistory.mockResolvedValue({
       success: true,
       data: { nativeDirect: { ipv4: [], ipv6: [] } },
@@ -845,6 +856,7 @@ describe('Native transport is not monitored', () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(activeCount()).toBe('0');
     showTab('monitoring-tab-closed');
-    expect(hosts()).toEqual(['a.example.com']);
+    expect(hosts()).toEqual(['85.175.96.254']);
+    expect(rows()[0].textContent).not.toContain('Direct (native)');
   });
 });
