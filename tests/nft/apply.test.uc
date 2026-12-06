@@ -608,4 +608,22 @@ t.test("native transport labels only matches of opted-in Direct sections", () =>
     lacks(off, "0x40000000");
 });
 
+t.test("device-wide and port-only Direct do not mark arbitrary destinations", () => {
+    let lines = script_lines({ section: [
+        { ".name": "whole_device", action: "direct", direct_ipmatch: "1",
+            fully_routed_ips: [ "192.168.1.42/32" ] },
+        { ".name": "port_only", action: "direct", direct_ipmatch: "1", ports: [ "443" ] },
+        { ".name": "destination", action: "direct", direct_ipmatch: "1", destinations: "8.8.8.8" }
+    ] });
+    let mark = "ct mark set ct mark | 0x40000000";
+    lacks(lines, "@nexroute_rule_whole_device_fully_sources ip daddr != @localv4 ip daddr != 198.18.0.0/16 ct state");
+    lacks(lines, "@nexroute_rule_port_only_ports ct state");
+    has(lines, T + "priority_rules iifname @nexroute_interfaces ip saddr @nexroute_rule_whole_device_fully_sources ip daddr != @localv4 ip daddr != 198.18.0.0/16 counter accept");
+    has(lines, T + "priority_rules iifname @nexroute_interfaces ip daddr != @localv4 ip daddr != 198.18.0.0/16 tcp dport @nexroute_rule_port_only_ports counter accept");
+    let marked = filter(lines, (line) => index(line, mark) >= 0);
+    t.ok(length(marked) > 0);
+    for (let line in marked)
+        t.ok(index(line, "_dns") >= 0 || index(line, "@nexroute_rule_destination_subnets") >= 0, line);
+});
+
 t.done();

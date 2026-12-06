@@ -504,6 +504,17 @@ function matchesConnectionFilters(
     return false;
   }
 
+  // A core Direct outbound also serves generic/default direct routing.
+  // Only an observed native rule match proves an opted-in destination match.
+  // Keep the existing Direct DNS history and the unfiltered Clash view.
+  if (
+    selectedRouteFilter === DIRECT_ROUTE_TAG &&
+    !connection.dnsEvent &&
+    !connection.nativeDirect
+  ) {
+    return false;
+  }
+
   if (
     selectedRouteFilter !== ALL_FILTER_VALUE &&
     getRouteFilterTag(getRoute(connection)?.tag) !== selectedRouteFilter
