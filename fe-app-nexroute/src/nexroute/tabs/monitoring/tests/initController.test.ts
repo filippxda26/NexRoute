@@ -820,7 +820,9 @@ describe('Native Direct DNS active monitoring', () => {
 
 describe('Native Direct transport monitoring', () => {
   it('keeps native flows separate from Clash, excludes close actions, and records observed closure', async () => {
-    answerWith(connection('proxy', { chains: ['proxy'] }));
+    answerWith(
+      connection('proxy', { chains: [], rule: 'final => route(proxy)' }),
+    );
     const flow = {
       id: '42',
       sourceIP: '192.168.1.101',
@@ -836,6 +838,7 @@ describe('Native Direct transport monitoring', () => {
       data: { nativeDirect: { ipv4: [flow], ipv6: [] } },
     });
     await openMonitoring();
+    expect(hosts().sort()).toEqual(['85.175.96.254', 'proxy.example.com']);
     choose('monitoring-route-filter', 'direct-out');
     expect(hosts()).toEqual(['85.175.96.254']);
     expect(activeCount()).toBe('1');
