@@ -250,8 +250,10 @@ function runtime_network_configured_snapshot(snapshot, nft_table, mark) {
     return capture_active_output(snapshot.tables, nft_table) &&
         has_local_default_route_text(snapshot.inet4, 4) &&
         has_tproxy_marking_rule_text(snapshot.inet4, mark) &&
+        has_tproxy_marking_rule_text(snapshot.inet4, constants.NFT_ROUTER_MARK) &&
         (snapshot.ipv6_enabled === false ||
-            has_local_default_route_text(snapshot.inet6, 6) && has_tproxy_marking_rule_text(snapshot.inet6, mark));
+            has_local_default_route_text(snapshot.inet6, 6) && has_tproxy_marking_rule_text(snapshot.inet6, mark) &&
+            has_tproxy_marking_rule_text(snapshot.inet6, constants.NFT_ROUTER_MARK));
 }
 
 function runtime_network_configured(nft_table, rt_table, mark) {

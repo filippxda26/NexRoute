@@ -67,7 +67,9 @@ t.test("a process costs its processor time and the memory only it holds", () => 
     t.eq(health.process_usage(4343), null, "a process that is gone");
 });
 
-const RULE4 ="105:\tfrom all fwmark 0x4000000/0x4000000 lookup nexroute\n";
+const CLIENT_RULE = "105:\tfrom all fwmark 0x4000000/0x4000000 lookup nexroute\n";
+const ROUTER_RULE = "105:\tfrom all fwmark 0x10000000/0x10000000 lookup nexroute\n";
+const RULE4 = CLIENT_RULE + ROUTER_RULE;
 
 function snapshot(tables, route4, route6, rule4, rule6, ipv6_enabled) {
     return nft_state.runtime_network_configured_snapshot({ tables, inet4: route4 + rule4, inet6: route6 + rule6, ipv6_enabled }, "NexRouteTable", "0x04000000");
@@ -92,7 +94,10 @@ t.test("the runtime network is up when the table captures and both routes and ru
         "the chain of another table");
     t.ok(!snapshot(json_tables, "", route6, RULE4, RULE4), "without the IPv4 route");
     t.ok(!snapshot(json_tables, route4, route6, "105:\tfrom all fwmark 0x2000000/0x2000000 lookup nexroute\n", RULE4), "a rule for another mark");
-    t.ok(snapshot(json_tables, route4, route6, RULE4, "105:\tfrom all fwmark 0x4000000/0x4000000 lookup podkop\n"),
+    t.ok(!snapshot(json_tables, route4, route6, CLIENT_RULE, RULE4), "without the IPv4 router mark");
+    t.ok(!snapshot(json_tables, route4, route6, RULE4, CLIENT_RULE), "without the IPv6 router mark");
+    t.ok(!snapshot(json_tables, route4, route6, RULE4, ROUTER_RULE), "without the IPv6 client mark");
+    t.ok(snapshot(json_tables, route4, route6, RULE4, replace(RULE4, /nexroute/g, "podkop")),
         "another package may own the printed name of table 105");
 });
 

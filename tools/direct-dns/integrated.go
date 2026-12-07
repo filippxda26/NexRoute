@@ -610,7 +610,10 @@ func (p *policy) forward(profile relayProfile, network string, src netip.Addr, m
 				host = "::1"
 				if src.IsLinkLocalUnicast() { src=src.WithZone("lo") } else { src=src.WithZone("") }
 			}
-			return exchangeMode(network,net.JoinHostPort(host,fmt.Sprint(profile.Backend)),src,relayMark,msg,true)
+			target := net.JoinHostPort(host, fmt.Sprint(profile.Backend))
+			return retryDNSExchange(msg, func(timeout time.Duration) ([]byte, error) {
+				return exchangeModeTimeout(network, target, src, relayMark, msg, true, timeout)
+			})
 		}, p.ipmatch.check)
 }
 
@@ -620,7 +623,7 @@ func (p *policy) forwardWith(profile relayProfile, network string, src netip.Add
 	resolve func(time.Duration)([]byte,error), fallback func()([]byte,error), check func(ipMatchRequest)ipMatchResult) (response []byte, err error) {
 	defer func() {
 		if err != nil {
-			p.reportRequestFailure(fmt.Errorf("profile %d %s: %w", profile.Port, network, err))
+			p.reportRequestFailure(fmt.Errorf("profile %d %s qtype=%d: %w", profile.Port, network, qtype(msg), err))
 		}
 	}()
 	if p.direct(msg, src, profile) {
@@ -947,7 +950,7 @@ func runIntegrated(planPath, pidPath string) error {
 				return fmt.Errorf("native DNS forwarding health check failed; restoring original capture: %w", failure)
 			}
 			nextHealthCheck = time.Now().Add(5 * time.Second)
-			log.Printf("native DNS request failed; forwarding health check passed: %v", err)
+			log.Printf("native DNS request failed; local forwarding health check passed (external DNS not checked): %v", err)
 		case <-tick.C:
 			if e = arm(); e != nil {
 				return e
