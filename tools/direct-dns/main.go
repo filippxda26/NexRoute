@@ -351,6 +351,25 @@ func exchangeModeTimeout(network, target string, source netip.Addr, mark int, ms
 	}
 	return response, nil
 }
+// Return a temporary DNS failure, not NXDOMAIN or a synthetic address.
+// Only a validated standard question can be echoed safely. Additional
+// sections are deliberately omitted; the resolver's original policy is unchanged.
+func dnsServerFailure(msg []byte) []byte {
+	if _, ok := question(msg); !ok {
+		return nil
+	}
+	end := 12
+	for msg[end] != 0 {
+		end += int(msg[end]) + 1
+	}
+	end += 5 // root label, QTYPE and QCLASS
+	response := append([]byte(nil), msg[:end]...)
+	response[2] = 0x80 | (msg[2] & 1) // QR and the original RD bit
+	response[3] = 0x82 | (msg[3] & 0x10) // RA, SERVFAIL and original CD
+	clear(response[6:12])
+	return response
+}
+
 func (p profile) forward(network string, src netip.Addr, mark int, msg []byte) ([]byte, error) {
 	if p.integrated != nil {
 		return p.integrated.forward(p.relay, network, src, msg)
@@ -409,7 +428,13 @@ func serveUDP(c *net.UDPConn, p profile, mark int, slots chan struct{}) {
 			defer func() { <-slots }()
 			response, err := p.forward("udp", src.Addr(), mark, msg)
 			if err != nil {
-				return
+				if p.integrated == nil {
+					return
+				}
+				response = dnsServerFailure(msg)
+				if response == nil {
+					return
+				}
 			}
 			if p.integrated == nil {
 				c.WriteToUDPAddrPort(response, src)
@@ -445,7 +470,16 @@ func serveTCP(l *net.TCPListener, p profile, mark int, slots chan struct{}) {
 					return
 				}
 				response, err := p.forward("tcp", src, mark, msg)
-				if err != nil || writeFrame(c, response) != nil {
+				if err != nil {
+					if p.integrated == nil {
+						return
+					}
+					response = dnsServerFailure(msg)
+					if response == nil {
+						return
+					}
+				}
+				if writeFrame(c, response) != nil {
 					return
 				}
 			}

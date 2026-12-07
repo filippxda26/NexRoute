@@ -117,21 +117,21 @@ function reload(reason) {
 
     ui.refresh();
     let active = ui.active_action();
-    if (reason == "pending" && active != "" && !tracked()) {
-        lock.mark_request(ui.paths.pending_reload, reason);
+    if ((reason == "pending" || reason == "pending_interface") && active != "" && !tracked()) {
+        lock.queue_reload(ui.paths.pending_reload, reason);
         return skipped;
     }
     // A change to a runtime that is not running waits for the next start, or for
     // the action that is bringing it up.
     if (reason == CONFIG_CHANGE && !runtime_running()) {
         if (active != "")
-            lock.mark_request(ui.paths.pending_reload, reason);
+            lock.queue_reload(ui.paths.pending_reload, reason);
         return skipped;
     }
 
     let owner = common.own_pid();
     if (!lock.acquire(ui.paths.reload_lock, owner)) {
-        lock.mark_request(ui.paths.pending_reload, reason || "reload_busy");
+        lock.queue_reload(ui.paths.pending_reload, reason || "reload_busy");
         return skipped;
     }
 

@@ -225,10 +225,11 @@ function start_worker(action, source, reason) {
 function run_pending_reload(action, success) {
     if (!success || (action != "start" && action != "restart" && action != "reload"))
         return;
-    if (lock.held(paths.reload_lock) || !lock.consume_request(paths.pending_reload))
+    if (lock.held(paths.reload_lock))
         return;
-    if (!start_worker("reload", "initd", "pending").success)
-        lock.mark_request(paths.pending_reload, "pending");
+    let reason = lock.take_pending_reload(paths.pending_reload);
+    if (reason != "" && !start_worker("reload", "initd", reason).success)
+        lock.queue_reload(paths.pending_reload, reason);
 }
 
 // The init script's exit status is the answer: a start holds the lifecycle lock

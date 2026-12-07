@@ -601,7 +601,13 @@ func prepareIntegrated(input, output, planPath, cache string, period time.Durati
 func (p *policy) forward(profile relayProfile, network string, src netip.Addr, msg []byte) ([]byte, error) {
 	return p.forwardWith(profile, network, src, msg,
 		func(timeout time.Duration) ([]byte,error) {
-			return exchangeModeTimeout(network, "127.0.0.1:53", netip.Addr{}, relayMark, msg, false, timeout)
+			// The short IP-match probe must remain a single bounded attempt.
+			if timeout < 10*time.Second {
+				return exchangeModeTimeout(network, "127.0.0.1:53", netip.Addr{}, relayMark, msg, false, timeout)
+			}
+			return retryDNSExchange(msg, func(attempt time.Duration) ([]byte, error) {
+				return exchangeModeTimeout(network, "127.0.0.1:53", netip.Addr{}, relayMark, msg, false, attempt)
+			})
 		},
 		func() ([]byte,error) {
 			src := src.Unmap()

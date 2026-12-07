@@ -65,4 +65,18 @@ t.test("a pending reload runs the init script's reload in the background, once",
     stub.restore();
 });
 
+t.test("an interface reload survives an ordinary config change in either order", () => {
+    let path = stub.tmpdir() + "/reload.pending";
+    for (let reasons in [ [ "interface_up:wan_6", "on_config_change" ], [ "on_config_change", "interface_up:wan_6" ] ]) {
+        for (let reason in reasons)
+            t.ok(lock.queue_reload(path, reason));
+        t.eq(lock.take_pending_reload(path), "pending_interface");
+        t.eq(lock.take_pending_reload(path), "");
+    }
+    t.ok(lock.queue_reload(path, "pending_interface"));
+    t.eq(lock.take_pending_reload(path), "pending_interface");
+    t.ok(lock.queue_reload(path, "on_config_change"));
+    t.eq(lock.take_pending_reload(path), "pending");
+});
+
 t.done();

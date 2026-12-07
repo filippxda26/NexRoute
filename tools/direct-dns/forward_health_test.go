@@ -123,3 +123,30 @@ func TestRetryDNSExchangeStopsAfterSecondFailure(t *testing.T) {
 		t.Fatalf("calls=%d, err=%v", calls, err)
 	}
 }
+
+func TestDNSServerFailurePreservesQuestion(t *testing.T) {
+	for _, typ := range []uint16{1, 28, 65} {
+		msg := query("example.test", typ)
+		msg[3] = 0x10
+		original := append([]byte(nil), msg...)
+		// Additional data must not be copied as an answer.
+		msg[11] = 1
+		msg = append(msg, 0, 0, 41, 4, 208, 0, 0, 0, 0, 0, 0)
+		response := dnsServerFailure(msg)
+		if len(response) != len(original) || response[0] != original[0] ||
+			response[2] != 0x81 || response[3] != 0x92 || qtype(response) != typ {
+			t.Fatalf("invalid SERVFAIL for type %d: %v", typ, response)
+		}
+		for i := 6; i < 12; i++ {
+			if response[i] != 0 {
+				t.Fatal("unexpected response section")
+			}
+		}
+		if msg[11] != 1 {
+			t.Fatal("request mutated")
+		}
+	}
+	if dnsServerFailure([]byte{1, 2}) != nil {
+		t.Fatal("malformed request accepted")
+	}
+}

@@ -145,6 +145,17 @@ t.test("a reload that finds the reload lock taken queues itself", () => {
     lock.release(ui.paths.reload_lock, me);
 });
 
+t.test("a queued IPv6 WAN event remains a forced reload", () => {
+    fresh();
+    running = true;
+    lock.acquire(ui.paths.reload_lock, me);
+    reloaded("interface_up:wan_6");
+    reloaded("on_config_change");
+    t.eq(calls, []);
+    t.eq(lock.take_pending_reload(ui.paths.pending_reload), "pending_interface");
+    lock.release(ui.paths.reload_lock, me);
+});
+
 t.test("a failed start leaves a retry for the next WAN-up, and a good one clears it", () => {
     fresh();
     hooks(true);

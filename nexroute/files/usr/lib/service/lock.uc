@@ -74,11 +74,29 @@ function consume_request(path) {
     return true;
 }
 
-// Detached, so the reload that finished does not wait for the one it queued.
-function run_pending_reload_if_requested(path, init_script) {
-    if (!consume_request(path))
-        return;
-    exec.background([ init_script, "reload", "pending" ]);
+// A network event must force a core reload even if a simultaneous config
+// change queues another request. Separate markers cannot overwrite each other.
+function queue_reload(path, reason) {
+    if (path == "")
+        return false;
+    if (reason == "pending_interface" || match(reason, /^interface_up:.+$/) != null)
+        return mark_request(path + ".interface", reason);
+    return mark_request(path, reason);
 }
 
-return { held, acquire, acquire_wait, release, mark_request, consume_request, run_pending_reload_if_requested };
+function take_pending_reload(path) {
+    if (path == "")
+        return "";
+    let ordinary = consume_request(path);
+    let network = consume_request(path + ".interface");
+    return network ? "pending_interface" : ordinary ? "pending" : "";
+}
+
+// Detached, so the reload that finished does not wait for the one it queued.
+function run_pending_reload_if_requested(path, init_script) {
+    let reason = take_pending_reload(path);
+    if (reason != "")
+        exec.background([ init_script, "reload", reason ]);
+}
+
+return { held, acquire, acquire_wait, release, mark_request, consume_request, queue_reload, take_pending_reload, run_pending_reload_if_requested };
