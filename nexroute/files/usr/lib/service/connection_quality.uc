@@ -139,6 +139,11 @@ function dns_probe(name, kind) {
     return result;
 }
 
+// The DNS record type does not identify the upstream transport family.
+function dns_server_family(server) {
+    return ip.valid_ipv4(server) ? 4 : ip.valid_ipv6(server) ? 6 : null;
+}
+
 function dns_quality(settings) {
     let config = common.read_json_file(sb.config_path(settings));
     let found = false;
@@ -154,12 +159,17 @@ function dns_quality(settings) {
         for (let kind in keys(DNS_TYPES)) {
             let result = dns_probe(rule.domain, kind);
             emit("dns", { tag: server.tag, transport: server.type, server: server.server ?? null,
-                port: server.server_port ?? null, detour: server.detour ?? null, query_type: kind,
+                port: server.server_port ?? null, configured_family: dns_server_family(server.server ?? ""),
+                detour: server.detour ?? null, query_type: kind,
                 name: rule.domain, ...result }, result.status == "ok" ? "info" : "warn");
         }
     }
     if (!found)
         emit("dns", { status: "probe_rules_unavailable", reason: "apply configuration" }, "warn");
+}
+
+function wan_candidate(name, default_route) {
+    return default_route || match(name, /^(wan|wwan)(_?6)?$/) != null;
 }
 
 function wan() {
@@ -172,14 +182,15 @@ function wan() {
     let probes = {};
     for (let iface in result.interface) {
         let name = common.as_string(iface.interface);
-        let default_route = length(filter(iface.route ?? [], (r) => r.mask == 0 && (r.target == "0.0.0.0" || r.target == "::"))) > 0;
-        if (!default_route && !match(name, /^(wan|wan6|wwan|wwan6)$/))
+        let default_ipv4 = length(filter(iface.route ?? [], (r) => r.mask == 0 && r.target == "0.0.0.0")) > 0;
+        let default_ipv6 = length(filter(iface.route ?? [], (r) => r.mask == 0 && r.target == "::")) > 0;
+        if (!wan_candidate(name, default_ipv4 || default_ipv6))
             continue;
         found = true;
         let device = common.as_string(iface.l3_device || iface.device);
         emit("wan", {
             interface: name, device, up: iface.up === true, pending: iface.pending === true,
-            uptime_s: number_or_null(iface.uptime),
+            uptime_s: number_or_null(iface.uptime), default_ipv4, default_ipv6,
             rx_errors: counter(device, "rx_errors"), tx_errors: counter(device, "tx_errors"),
             rx_dropped: counter(device, "rx_dropped"), tx_dropped: counter(device, "tx_dropped")
         }, iface.up === true ? "info" : "warn");
@@ -561,4 +572,4 @@ if (ARGV[0] == "run" && (sourcepath(1) == null || sourcepath(1) == "")) {
         sample();
     exit(0);
 }
-return { encoded, probe, ping_metrics, dns_packet, dns_result, curl_result, extended_quality_enabled, router_http_plan, latency_url, fakeip_address, route_target, route_result, tcp_targets, tcp_plan, tcp_address, tcp_failure };
+return { encoded, probe, ping_metrics, dns_packet, dns_result, dns_server_family, wan_candidate, curl_result, extended_quality_enabled, router_http_plan, latency_url, fakeip_address, route_target, route_result, tcp_targets, tcp_plan, tcp_address, tcp_failure };

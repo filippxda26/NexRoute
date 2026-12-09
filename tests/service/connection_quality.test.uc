@@ -23,6 +23,20 @@ t.test("WAN ping distinguishes loss from unavailable tools and parses RTT", () =
     t.eq(quality.ping_metrics("ping: not found"), { status: "unavailable" });
 });
 
+t.test("quality identifies WAN aliases even without a default route", () => {
+    for (let name in [ "wan", "wan6", "wan_6", "wwan", "wwan6", "wwan_6" ])
+        t.eq(quality.wan_candidate(name, false), true);
+    t.eq(quality.wan_candidate("lan", false), false);
+    t.eq(quality.wan_candidate("custom", true), true);
+});
+
+t.test("DNS endpoint family is independent of the question type", () => {
+    t.eq(quality.dns_server_family("77.88.8.8"), 4);
+    t.eq(quality.dns_server_family("2a02:6b8::feed:ff"), 6);
+    t.eq(quality.dns_server_family("dns.example.com"), null);
+    t.eq(quality.dns_server_family(""), null);
+});
+
 t.test("wire DNS supports HTTPS and reports response status and truncation", () => {
     let packet = quality.dns_packet("nexroute-quality-0.example.com", "HTTPS", 4660);
     t.eq([ord(packet, 0), ord(packet, 1), ord(packet, length(packet) - 3)], [18, 52, 65]);

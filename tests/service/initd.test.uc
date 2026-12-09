@@ -156,6 +156,22 @@ t.test("a queued IPv6 WAN event remains a forced reload", () => {
     lock.release(ui.paths.reload_lock, me);
 });
 
+t.test("a WAN reload logs its result without claiming external DNS recovery", () => {
+    fresh();
+    running = true;
+    let logs = [];
+    stub.commands([ stub.logger(logs), [ "ubus call service list", { stdout: "{\"nexroute\":{}}" } ] ]);
+    t.eq(initd.reload("interface_up:wan_6").status, 0);
+    lifecycle_status = 5;
+    t.eq(initd.reload("pending_interface").status, 5);
+    stub.restore();
+    t.matches(logs[0], /^\[info\] WAN reload result /);
+    t.matches(logs[0], /"interface"\s*:\s*"wan_6"/);
+    t.matches(logs[0], /"external_dns_checked"\s*:\s*false/);
+    t.matches(logs[1], /^\[warn\] WAN reload result /);
+    t.matches(logs[1], /"queued"\s*:\s*true/);
+});
+
 t.test("a failed start leaves a retry for the next WAN-up, and a good one clears it", () => {
     fresh();
     hooks(true);

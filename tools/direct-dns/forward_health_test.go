@@ -9,6 +9,19 @@ import (
 	"time"
 )
 
+func TestRequestFailureIncludesDNSContext(t *testing.T) {
+	cause := io.ErrUnexpectedEOF
+	got := requestFailure(relayProfile{Port: 16100}, "udp", "core", query("example.test", 1), 5*time.Second, cause)
+	want := "profile 16100 udp qtype=1 domain=\"example.test\" path=core elapsed_ms=5000: unexpected EOF"
+	if got.Error() != want || !errors.Is(got, cause) {
+		t.Fatalf("unexpected error: %v", got)
+	}
+	got = requestFailure(relayProfile{Port: 16100}, "tcp", "system", nil, time.Millisecond, cause)
+	if !errors.Is(got, cause) {
+		t.Fatal(got)
+	}
+}
+
 func TestRequestFailureDoesNotSignalFatalListener(t *testing.T) {
 	p := &policy{failures: make(chan error, 1), requestFailures: make(chan error, 1)}
 	err := errors.New("DNS query timed out")

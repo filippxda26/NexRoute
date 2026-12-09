@@ -136,7 +136,15 @@ function reload(reason) {
     }
 
     let job = begin("reload");
+    let started = common.monotonic_ms();
     let status = lifecycle().reload(reason);
+    let interface_up = match(reason ?? "", /^interface_up:(.+)$/);
+    if (interface_up || reason == "pending_interface")
+        exec.log(status == 0 ? "info" : "warn", "WAN reload result " + sprintf("%J", {
+            interface: interface_up ? interface_up[1] : null,
+            queued: reason == "pending_interface", status, elapsed_ms: common.monotonic_ms() - started,
+            external_dns_checked: false
+        }));
     finish("reload", job, status);
     lock.release(ui.paths.reload_lock, owner);
     if (ui.active_action() == "")

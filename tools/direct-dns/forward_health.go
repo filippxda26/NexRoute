@@ -4,10 +4,35 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
+	"log/syslog"
 	"net"
 	"syscall"
 	"time"
 )
+
+// Use the daemon facility for informational and warning events. On systems
+// without a local syslog socket, keep the stderr fallback for procd.
+func relayLog(priority syslog.Priority, format string, args ...any) {
+	message := fmt.Sprintf(format, args...)
+	if writer, err := syslog.New(syslog.LOG_DAEMON|priority, "nexroute-direct-dns"); err == nil {
+		_, writeErr := writer.Write([]byte(message))
+		_ = writer.Close()
+		if writeErr == nil {
+			return
+		}
+	}
+	log.Print(message)
+}
+
+func requestFailure(profile relayProfile, network, path string, msg []byte, elapsed time.Duration, err error) error {
+	name, ok := question(msg)
+	if !ok {
+		name = "<invalid>"
+	}
+	return fmt.Errorf("profile %d %s qtype=%d domain=%q path=%s elapsed_ms=%d: %w",
+		profile.Port, network, qtype(msg), name, path, elapsed.Milliseconds(), err)
+}
 
 // Individual upstream errors are coalesced independently of fatal listener errors.
 func (p *policy) reportRequestFailure(err error) {

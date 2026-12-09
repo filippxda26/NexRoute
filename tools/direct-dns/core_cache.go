@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/syslog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -166,7 +167,7 @@ func (p *policy) refreshCoreSets(ctx context.Context, cache string, states map[s
 		if err != nil {
 			log.Printf("rule set %s stays in core: %v", tag, err)
 		} else {
-			log.Printf("rule set %s loaded from core cache", tag)
+			relayLog(syslog.LOG_INFO, "rule set %s loaded from core cache", tag)
 		}
 	}
 	if !changed {

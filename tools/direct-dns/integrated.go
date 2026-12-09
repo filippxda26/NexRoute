@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"log/syslog"
 	"net"
 	"net/netip"
 	"os"
@@ -638,14 +639,17 @@ func (p *policy) legacyDirectSection(name string) bool {
 // Dependencies permit genuine loopback DNS exchange tests without nft privileges.
 func (p *policy) forwardWith(profile relayProfile, network string, src netip.Addr, msg []byte,
 	resolve func(time.Duration)([]byte,error), fallback func()([]byte,error), check func(ipMatchRequest)ipMatchResult) (response []byte, err error) {
+	started := time.Now()
+	path := "core"
 	defer func() {
 		if err != nil {
-			p.reportRequestFailure(fmt.Errorf("profile %d %s qtype=%d: %w", profile.Port, network, qtype(msg), err))
+			p.reportRequestFailure(requestFailure(profile, network, path, msg, time.Since(started), err))
 		}
 	}()
 	// The explicit full-bypass mode uses the ordered matcher for both domain
 	// and IP hits. Retain the old DNS-only path when no full plan is enabled.
 	if (p.native == nil || qtype(msg) != 1 && qtype(msg) != 28) && p.direct(msg, src, profile) {
+		path = "system"
 		event := p.history.begin(profile, network, src, msg, time.Now())
 		response, err = resolve(10*time.Second)
 		p.history.finish(event, response, err)
@@ -665,6 +669,7 @@ func (p *policy) forwardWith(profile relayProfile, network string, src netip.Add
 			ipEvent.IPMatch = false
 			ipEvent.Outcome = ""
 			ipEvent.MatchUS = 0
+			path = "system"
 			response, err = resolve(10*time.Second)
 			if err == nil { p.native.observeFallback(profile, src, msg, response) }
 			p.history.finish(ipEvent, response, err)
@@ -958,7 +963,7 @@ func runIntegrated(planPath, pidPath string) error {
 		return e
 	}
 	defer func() { disarm(); clearRelayConnections(p) }()
-	log.Print("Native Direct DNS preflight passed; scoped capture active")
+	relayLog(syslog.LOG_INFO, "Native Direct DNS preflight passed; scoped capture active")
 	if e = atomicFile(pidPath, []byte(fmt.Sprint(os.Getpid())+"\n")); e != nil {
 		return e
 	}
@@ -995,7 +1000,7 @@ func runIntegrated(planPath, pidPath string) error {
 				return fmt.Errorf("native DNS forwarding health check failed; restoring original capture: %w", failure)
 			}
 			nextHealthCheck = time.Now().Add(5 * time.Second)
-			log.Printf("native DNS request failed; local forwarding health check passed (external DNS not checked): %v", err)
+			relayLog(syslog.LOG_WARNING, "native DNS request failed; local forwarding health check passed (external DNS not checked): %v", err)
 		case <-tick.C:
 			if pol.native != nil { pol.native.renew() }
 			if e = arm(); e != nil {
