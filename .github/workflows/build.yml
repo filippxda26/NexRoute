@@ -1,7 +1,7 @@
 name: Build packages
 
 # Run by hand (Actions, Build packages, Run workflow) from an X.Y.Z tag: it builds the release's
-# packages and drafts its GitHub release with them, install.sh, release.json and SHA256SUMS.
+# packages and drafts its GitHub release with them, install.sh, release.json, SHA256SUMS and the APK public key.
 # Publishing the draft by hand makes it the latest release, the one install.sh installs and every
 # NexRoute's update check offers.
 on:
@@ -36,7 +36,7 @@ jobs:
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake curl fakeroot file gawk git libjson-c-dev patch perl pkg-config tar unzip util-linux xz-utils zstd nftables
+          sudo apt-get install -y build-essential cmake curl fakeroot file gawk git libjson-c-dev openssl patch perl pkg-config tar unzip util-linux xz-utils zstd nftables
 
       - name: Build ucode for backend tests
         shell: bash
@@ -102,6 +102,56 @@ jobs:
           INSTALL_COMMAND: ${{ inputs.install_command }}
           TAG: ${{ github.ref_name }}
         run: NEXROUTE_ALL_IN_ONE=1 NEXROUTE_ALL_IN_ONE_ARCH='aarch64_cortex-a53 x86_64' ./build.sh "$TAG" "$PWD/release"
+
+      - name: Sign and verify release APKs
+        shell: bash
+        env:
+          APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$APK_SIGNING_KEY" ]]; then
+            echo "::error::Set the APK_SIGNING_KEY repository secret before building a release"
+            exit 1
+          fi
+
+          umask 077
+          signing_dir="$(mktemp -d "$RUNNER_TEMP/nexroute-signing.XXXXXX")"
+          trap 'rm -rf -- "$signing_dir"' EXIT
+          printf '%s\n' "$APK_SIGNING_KEY" > "$signing_dir/private.pem"
+          unset APK_SIGNING_KEY
+          mkdir "$signing_dir/keys"
+          openssl pkey -in "$signing_dir/private.pem" -pubout \
+            -out "$signing_dir/keys/nexroute-public.pem"
+
+          sdk_cache="${SDK_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/nexroute/openwrt-sdk}"
+          sdk_dir="${SDK_DIR:-$sdk_cache/extracted}"
+          apk="$sdk_dir/apk/staging_dir/host/bin/apk"
+          test -x "$apk"
+
+          shopt -s nullglob
+          packages=(release/*.apk)
+          if (( ${#packages[@]} == 0 )); then
+            echo "::error::No APK packages found to sign"
+            exit 1
+          fi
+
+          for package in "${packages[@]}"; do
+            "$apk" --allow-untrusted adbsign --reset-signatures \
+              --sign-key "$signing_dir/private.pem" "$package"
+            "$apk" --keys-dir "$signing_dir/keys" verify "$package"
+          done
+
+          install -m 0644 "$signing_dir/keys/nexroute-public.pem" release/nexroute-public.pem
+          (
+            cd release
+            # Recompute the manifest for the same assets after signatures change.
+            while read -r digest asset; do
+              sha256sum -- "$asset"
+            done < SHA256SUMS > SHA256SUMS.new
+            sha256sum nexroute-public.pem >> SHA256SUMS.new
+            mv SHA256SUMS.new SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
 
       - name: Upload the release files
         uses: actions/upload-artifact@v4.6.2
