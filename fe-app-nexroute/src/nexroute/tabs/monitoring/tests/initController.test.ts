@@ -871,6 +871,24 @@ describe('Native Direct transport monitoring', () => {
     expect(hosts()).toEqual(['85.175.96.254']);
     expect(rows()[0].textContent).not.toContain('Direct (native)');
     choose('monitoring-route-filter', '');
-    expect(hosts()).toContain('unmatched.example.com');
+    expect(hosts()).toEqual(['85.175.96.254']);
+    showTab('monitoring-tab-active');
+    expect(hosts().sort()).toEqual([
+      'proxy.example.com',
+      'unmatched.example.com',
+    ]);
+    expect(activeCount()).toBe('2');
+
+    answerWith();
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(activeCount()).toBe('0');
+    showTab('monitoring-tab-closed');
+    expect(hosts().sort()).toEqual([
+      '85.175.96.254',
+      'proxy.example.com',
+      'unmatched.example.com',
+    ]);
+    choose('monitoring-route-filter', 'direct-out');
+    expect(hosts()).toEqual(['85.175.96.254']);
   });
 });
