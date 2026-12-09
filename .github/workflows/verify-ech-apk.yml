@@ -50,7 +50,7 @@ jobs:
         run: |
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           sudo apt-get update
-          sudo apt-get install -y build-essential cmake curl fakeroot file gawk git libjson-c-dev patch perl pkg-config tar unzip util-linux xz-utils zstd nftables
+          sudo apt-get install -y build-essential cmake curl fakeroot file gawk git libjson-c-dev openssl patch perl pkg-config tar unzip util-linux xz-utils zstd nftables
 
       - name: Build ucode for backend tests
         shell: bash
@@ -117,6 +117,58 @@ jobs:
           # Test-only version; no release is published by this workflow.
           NEXROUTE_ALL_IN_ONE=1 NEXROUTE_ALL_IN_ONE_ARCH='aarch64_cortex-a53 x86_64' ./build.sh 2.1.8 "$PWD/test-release"
 
+      # Use the release key only for trusted main builds, never pull requests.
+      - name: Sign and verify test APKs
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        shell: bash
+        env:
+          APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$APK_SIGNING_KEY" ]]; then
+            echo "::error::Set the APK_SIGNING_KEY repository secret before signing test APKs"
+            exit 1
+          fi
+
+          umask 077
+          signing_dir="$(mktemp -d "$RUNNER_TEMP/nexroute-signing.XXXXXX")"
+          trap 'rm -rf -- "$signing_dir"' EXIT
+          printf '%s\n' "$APK_SIGNING_KEY" > "$signing_dir/private.pem"
+          unset APK_SIGNING_KEY
+          mkdir "$signing_dir/keys"
+          openssl pkey -in "$signing_dir/private.pem" -pubout \
+            -out "$signing_dir/keys/nexroute-public.pem"
+
+          sdk_cache="${SDK_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/nexroute/openwrt-sdk}"
+          sdk_dir="${SDK_DIR:-$sdk_cache/extracted}"
+          apk="$sdk_dir/apk/staging_dir/host/bin/apk"
+          test -x "$apk"
+
+          shopt -s nullglob
+          packages=(test-release/*.apk)
+          if (( ${#packages[@]} == 0 )); then
+            echo "::error::No APK packages found to sign"
+            exit 1
+          fi
+
+          for package in "${packages[@]}"; do
+            "$apk" --allow-untrusted adbsign --reset-signatures \
+              --sign-key "$signing_dir/private.pem" "$package"
+            "$apk" --keys-dir "$signing_dir/keys" verify "$package"
+          done
+
+          install -m 0644 "$signing_dir/keys/nexroute-public.pem" test-release/nexroute-public.pem
+          (
+            cd test-release
+            # Recompute the manifest for the same assets after signatures change.
+            while read -r digest asset; do
+              sha256sum -- "$asset"
+            done < SHA256SUMS > SHA256SUMS.new
+            sha256sum nexroute-public.pem >> SHA256SUMS.new
+            mv SHA256SUMS.new SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+
       - name: Verify APK files and checksums
         shell: bash
         run: |
@@ -129,6 +181,9 @@ jobs:
           (
             cd test-release
             sha256sum nexroute_2.1.8_aarch64_cortex-a53.apk nexroute_2.1.8_x86_64.apk > APK-SHA256SUMS
+            if [[ -f nexroute-public.pem ]]; then
+              sha256sum nexroute-public.pem >> APK-SHA256SUMS
+            fi
             sha256sum -c SHA256SUMS
             sha256sum -c APK-SHA256SUMS
             sha256sum -c DIRECT-DNS-SHA256SUMS
@@ -145,10 +200,11 @@ jobs:
       - name: Upload test APKs
         uses: actions/upload-artifact@v4.6.2
         with:
-          name: nexroute-2.1.8-apk-openwrt-25.12.5
+          name: nexroute-2.1.8-apk-openwrt-25.12.5${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && '-signed' || '-unsigned' }}
           path: |
             test-release/nexroute_2.1.8_aarch64_cortex-a53.apk
             test-release/nexroute_2.1.8_x86_64.apk
             test-release/APK-SHA256SUMS
+            test-release/nexroute-public.pem
           retention-days: 7
           if-no-files-found: error
