@@ -22,7 +22,7 @@ import (
 )
 
 const ipmatchBinary = "/usr/bin/nexroute-direct-dns-ipmatch"
-const ipmatchProtocol = 2
+const ipmatchProtocol = 3
 func printlnProtocolVersion(){fmt.Println(ipmatchProtocol)}
 const maxIPMatchMessage = 256 << 10
 const maxIPPrefixes = 500000
@@ -50,6 +50,7 @@ type ipMatchResult struct {
 	Version int
 	Probe, Direct bool
 	Rule, Reason string
+	Section string
 	IPs []string
 	MatchUS int64
 }
@@ -220,7 +221,7 @@ func ipPlanLastCandidate(p *ipMatchPlan)int {
 	if p==nil||p.Version!=ipmatchProtocol{return -1}
 	var possible func(object)bool
 	possible=func(o object)bool{
-		if o["ip_cidr"]!=nil||o["rule_set"]!=nil{return true}
+		if o["ip_cidr"]!=nil||o["rule_set"]!=nil||o["domain"]!=nil||o["domain_suffix"]!=nil||o["domain_keyword"]!=nil||o["domain_regex"]!=nil{return true}
 		for _,c:=range objects(o["rules"]){if possible(c){return true}}
 		return false
 	}
@@ -244,7 +245,7 @@ func applyIPMatchCapture(pr *relayProfile, raw object) {
 			if len(sources) > 0 { return false }
 			sources = ips
 		}
-		if c.index.nonempty() || len(c.tags)>0 { hasIP = true }
+		if c.index.nonempty() || c.domain || len(c.tags)>0 { hasIP = true }
 		for _, child := range c.children { if !walk(child) { return false } }
 		return true
 	}
@@ -374,13 +375,13 @@ func (e *ipEval) match(c ipCompiledRule,a netip.Addr,dns bool)ipHit{
 	src:=e.req.Source.Unmap().WithZone("")
 	if len(c.matcher.Source)>0&&!contains(c.matcher.Source,src){return ipHit{state:ipNo}}
 	if o["query_type"]!=nil{m,known:=matchesType(o["query_type"],e.typ);if !known{return ipHit{state:ipUnknown}};if !m{return ipHit{state:ipNo}}}
-	if c.domain&&c.matcher.matches(e.name,src){return ipHit{state:ipYes}}
+	if c.domain&&c.matcher.matches(e.name,src){return ipHit{state:ipYes,identity:"domain"}}
 	if len(c.tags)>0{
 		out:=ipHit{state:ipNo}
 		// If any referenced provider is unknown, the entire rule stays in core.
 		for _,tag:=range c.tags{
 			s,ok:=e.set(tag);if !ok{return ipHit{state:ipUnknown}}
-			if s.domain.matches(e.name,src){out=ipHit{state:ipYes};continue}
+			if s.domain.matches(e.name,src){out=ipHit{state:ipYes,identity:"domain:"+tag};continue}
 			if dns||!s.index.nonempty(){continue}
 			if !a.IsValid()&&out.state==ipNo{out=ipHit{state:ipPending,identity:tag}}
 			if a.IsValid()&&s.index.contains(a)&&out.state!=ipYes{out=ipHit{state:ipYes,identity:tag}}
@@ -399,6 +400,17 @@ func (e *ipEval) dnsBarrier(rules []ipCompiledRule)bool{
 	for _,r:=range rules{if e.match(r,netip.Addr{},true).state!=ipNo{return true}}
 	return false
 }
+// A DNS rule for the opted-in Direct section may lead to the system resolver.
+// Any other matching or unknown DNS rule is still a barrier.
+func (e *ipEval) sectionDNSBarrier(s ipCompiledSection) bool {
+	for _, r := range s.dns {
+		h := e.match(r, netip.Addr{}, true)
+		if h.state == ipNo { continue }
+		return !(h.state == ipYes && s.action == "direct" && s.enabled &&
+			str(r.raw["action"]) == "route" && str(r.raw["server"]) == "dnsmasq-server")
+	}
+	return false
+}
 func (m *ipMatcher) decision(req ipMatchRequest)(out ipMatchResult){
 	start:=time.Now()
 	out.Version=ipmatchProtocol
@@ -412,19 +424,21 @@ func (m *ipMatcher) decision(req ipMatchRequest)(out ipMatchResult){
 		out.Reason="unsupported_question";return
 	}
 	local:=strings.ToLower(strings.Trim(m.plan.LocalDomain,"."))
-	if !strings.Contains(name,".")||name==healthName||name=="localhost"||strings.HasSuffix(name,".localhost")||strings.HasSuffix(name,".local")||strings.HasSuffix(name,".in-addr.arpa")||strings.HasSuffix(name,".ip6.arpa")||local!=""&&(name==local||strings.HasSuffix(name,"."+local)){
+	if !strings.Contains(name,".")||name==healthName||name=="ip.podkop.fyi"||name=="fakeip.podkop.fyi"||name=="localhost"||strings.HasSuffix(name,".localhost")||strings.HasSuffix(name,".local")||strings.HasSuffix(name,".in-addr.arpa")||strings.HasSuffix(name,".ip6.arpa")||local!=""&&(name==local||strings.HasSuffix(name,"."+local)){
 		out.Reason="local_zone";return
 	}
 	e:=ipEval{req:req,name:name,typ:typ,sets:m.sets.Load(),used:map[string]ipSet{}}
 	if e.dnsBarrier(m.guard){out.Reason="reserved_or_static_dns";return}
 	if req.Probe{
 		for _,s:=range m.sections{
-			if e.dnsBarrier(s.dns){out.Rule=s.name;out.Reason="section_dns_rule";return}
+			if e.sectionDNSBarrier(s){out.Rule=s.name;out.Reason="section_dns_rule";return}
 			for _,r:=range s.route{
 				h:=e.match(r,netip.Addr{},false)
 				switch h.state{
 				case ipUnknown:out.Rule=s.name;out.Reason="unknown_rule";return
-				case ipYes:out.Rule=s.name;out.Reason="section_route_rule";return
+				case ipYes:
+					if s.action=="direct"&&s.enabled&&h.identity!=""&&e.fresh(){out.Probe=true;out.Reason="candidate";return}
+					out.Rule=s.name;out.Reason="section_route_rule";return
 				case ipPending:
 					if s.action=="direct"&&s.enabled&&e.fresh(){out.Probe=true;out.Reason="candidate";return}
 				}
@@ -441,7 +455,7 @@ func (m *ipMatcher) decision(req ipMatchRequest)(out ipMatchResult){
 		if fakeIP4Prefix.Contains(a)||fakeIP6Prefix.Contains(a){out.Reason="fakeip_answer";return}
 		matched:=-1
 		for i,s:=range m.sections{
-			if e.dnsBarrier(s.dns){out.Rule=s.name;out.Reason="section_dns_rule";return}
+			if e.sectionDNSBarrier(s){out.Rule=s.name;out.Reason="section_dns_rule";return}
 			for _,r:=range s.route{
 				h:=e.match(r,a,false)
 				if h.state==ipNo{continue}
@@ -459,7 +473,7 @@ func (m *ipMatcher) decision(req ipMatchRequest)(out ipMatchResult){
 		winner=matched
 	}
 	if !e.fresh()||m.sets.Load()!=e.sets{out.Reason="generation_changed";return}
-	out.Direct=true;out.Rule=strings.Join(rules,", ");out.Reason="all_addresses_match"
+	out.Direct=true;out.Section=m.sections[winner].name;out.Rule=strings.Join(rules,", ");out.Reason="all_addresses_match"
 	return
 }
 var fakeIP4Prefix=netip.MustParsePrefix("198.18.0.0/16")
@@ -484,9 +498,9 @@ func ipReadName(b []byte,start int,compression bool)(string,int,error){
 	}
 	return "",0,errors.New("invalid DNS name")
 }
-// Accept only uncomplicated answers to the original IN A/AAAA question.
-// CNAME, DNSSEC, truncation, negative answers and unusual additional sections
-// are deliberately delegated intact to the core.
+// Accept A/AAAA and a single unambiguous CNAME chain from the original
+// question. Unsupported records, unrelated owners, loops, DNSSEC,
+// truncation and unusual sections stay in the core.
 func ipAnswerIPs(query,reply []byte)([]netip.Addr,error){
 	bad:=errors.New("invalid or unsupported DNS reply")
 	if len(query)<12||len(reply)<12||len(query)>65535||len(reply)>65535{return nil,bad}
@@ -501,20 +515,36 @@ func ipAnswerIPs(query,reply []byte)([]netip.Addr,error){
 	off+=4
 	count:=int(ipU16(reply,6))
 	if count==0||count>128||ipU16(reply,8)!=0{return nil,bad}
-	ips:=make([]netip.Addr,0,count)
+	aliases:=map[string]string{}
+	addresses:=map[string][]netip.Addr{}
 	for i:=0;i<count;i++{
 		owner,next,e:=ipReadName(reply,off,true)
-		if e!=nil||owner!=name||next+10>len(reply){return nil,bad}
+		if e!=nil||owner==""||next+10>len(reply){return nil,bad}
 		rtype,class,n:=ipU16(reply,next),ipU16(reply,next+2),int(ipU16(reply,next+8))
 		off=next+10
-		if rtype!=typ||class!=1||off+n>len(reply){return nil,bad}
-		var a netip.Addr
-		if typ==1&&n==4{a=netip.AddrFrom4([4]byte(reply[off:off+n]))}else if typ==28&&n==16{a=netip.AddrFrom16([16]byte(reply[off:off+n]))}else{return nil,bad}
-		if a.Is4In6(){return nil,bad}
-		ips=append(ips,a);off+=n
+		if class!=1||off+n>len(reply){return nil,bad}
+		if rtype==5{
+			target,after,e:=ipReadName(reply,off,true)
+			if e!=nil||target==""||after!=off+n||aliases[owner]!=""||len(addresses[owner])>0{return nil,bad}
+			aliases[owner]=target
+		}else{
+			if rtype!=typ||aliases[owner]!=""{return nil,bad}
+			var a netip.Addr
+			if typ==1&&n==4{a=netip.AddrFrom4([4]byte(reply[off:off+n]))}else if typ==28&&n==16{a=netip.AddrFrom16([16]byte(reply[off:off+n]))}else{return nil,bad}
+			if a.Is4In6(){return nil,bad}
+			addresses[owner]=append(addresses[owner],a)
+		}
+		off+=n
 	}
 	if !ipValidTail(reply,off){return nil,bad}
-	return ips,nil
+	seen:=map[string]bool{}
+	for aliases[name]!=""{
+		if seen[name]||len(seen)>=16{return nil,bad}
+		seen[name]=true
+		name=aliases[name]
+	}
+	if len(seen)!=len(aliases)||len(addresses)!=1||len(addresses[name])==0{return nil,bad}
+	return addresses[name],nil
 }
 func ipValidTail(b []byte,off int)bool{
 	switch ipU16(b,10){

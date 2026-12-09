@@ -191,7 +191,7 @@ export function createSectionContent(section: CBISection) {
   };
 
   const ipmatchDescription = _(
-    'Resolve DNS through the router system DNS when a domain matches Direct rules or all returned IP addresses match supported IP rules of the section. Unsupported rules and ambiguous answers are handled by sing-box. Compact NexRoute APKs include both DNS components.',
+    'For matching rules of this Direct section only, resolve through system DNS and bypass sing-box for subsequent TCP/UDP connections to verified addresses. Other traffic retains its normal routing. Temporary rules are scoped to the client and DNS lifetime; unsupported or detected conflicting answers fall back to sing-box.',
   );
   o = section.taboption(
     'settings',
@@ -213,7 +213,9 @@ export function createSectionContent(section: CBISection) {
         uci.set(NEXROUTE_UCI_PACKAGE, sectionId, key, enabled);
       }
     }
-    if (uci.get(NEXROUTE_UCI_PACKAGE, sectionId, 'direct_dns_ipmatch') != null) {
+    if (
+      uci.get(NEXROUTE_UCI_PACKAGE, sectionId, 'direct_dns_ipmatch') != null
+    ) {
       uci.unset(NEXROUTE_UCI_PACKAGE, sectionId, 'direct_dns_ipmatch');
     }
   };

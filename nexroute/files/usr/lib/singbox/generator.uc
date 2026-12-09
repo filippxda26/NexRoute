@@ -1973,7 +1973,7 @@ function build(context) {
     let ipmatch = type(context.native_ipmatch) == "object" &&
         length(filter(sections, connections.direct_ipmatch_enabled)) > 0;
     if (ipmatch) {
-        context.native_ipmatch.Version = 2;
+        context.native_ipmatch.Version = 3;
         context.native_ipmatch.LocalDomain = local_resolver_domain();
         context.native_ipmatch.DNSStrategy = option(settings, "dns_strategy", "");
         context.native_ipmatch.Guard = slice(config.dns.rules, 0);

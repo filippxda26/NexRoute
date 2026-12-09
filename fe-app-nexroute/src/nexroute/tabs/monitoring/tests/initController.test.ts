@@ -615,10 +615,10 @@ describe('the Monitoring filters', () => {
     expect([hosts(), activeCount()]).toEqual([['b.example.com'], '1']);
 
     choose('monitoring-route-filter', 'direct-out');
-    expect([hosts(), activeCount()]).toEqual([['a.example.com'], '1']);
+    expect([hosts(), activeCount()]).toEqual([['No active connections'], '0']);
   });
 
-  it('shows active and closed transport rows for both core Direct tags', async () => {
+  it('does not treat either core Direct tag as proof of a destination match', async () => {
     const tcp = connection('a', { destinationIP: '192.0.2.1' });
     const udp = connection('c');
     answerWith(
@@ -634,17 +634,21 @@ describe('the Monitoring filters', () => {
       'proxy',
     ]);
 
+    expect(hosts().sort()).toEqual([
+      '192.0.2.1',
+      'b.example.com',
+      'c.example.com',
+      'd.example.com',
+    ]);
     choose('monitoring-route-filter', 'direct-out');
-    const directHosts = ['192.0.2.1', 'b.example.com', 'c.example.com'];
-    expect(hosts().sort()).toEqual(directHosts);
-    expect(activeCount()).toBe('3');
-    expect(byId('monitoring-close-all').disabled).toBe(false);
+    expect(hosts()).toEqual(['No active connections']);
+    expect(activeCount()).toBe('0');
+    expect(byId('monitoring-close-all').disabled).toBe(true);
 
     answerWith();
     await vi.advanceTimersByTimeAsync(2000);
-    expect(activeCount()).toBe('0');
     showTab('monitoring-tab-closed');
-    expect(hosts().sort()).toEqual(directHosts);
+    expect(hosts()).toEqual(['No closed connections']);
   });
 
   it('keeps Direct selectable without any observed direct connections', async () => {
@@ -735,12 +739,12 @@ describe('Direct DNS history', () => {
     await openMonitoring();
     choose('monitoring-route-filter', 'direct-out');
     expect(hosts().sort()).toEqual([
-      'a.example.com',
+      'No active connections',
       'example.ru',
       'ipmatch.exampleA',
       'ozon.ru',
     ]);
-    expect(activeCount()).toBe('4');
+    expect(activeCount()).toBe('3');
     expect(byId('monitoring-connections').textContent).toContain(
       'dns/udp · direct_ipmatch',
     );
@@ -815,5 +819,58 @@ describe('Native Direct DNS active monitoring', () => {
     expect(hosts()).toEqual(['No active connections']);
     showTab('monitoring-tab-closed');
     expect(hosts()).toEqual(['example.ru']);
+  });
+});
+
+describe('Native Direct transport monitoring', () => {
+  it('keeps native flows separate from Clash, excludes close actions, and records observed closure', async () => {
+    answerWith(
+      connection('proxy', { chains: [], rule: 'final => route(proxy)' }),
+      connection('unmatched', { destinationIP: '203.0.113.1' }),
+    );
+    const flow = {
+      id: '42',
+      sourceIP: '192.168.1.101',
+      destinationIP: '85.175.96.254',
+      sourcePort: '54321',
+      destinationPort: '443',
+      network: 'tcp',
+      upload: 100,
+      download: 200,
+    };
+    mocks.directDnsHistory.mockResolvedValue({
+      success: true,
+      data: { nativeDirect: { ipv4: [flow], ipv6: [] } },
+    });
+    await openMonitoring();
+    expect(hosts().sort()).toEqual([
+      '85.175.96.254',
+      'proxy.example.com',
+      'unmatched.example.com',
+    ]);
+    choose('monitoring-route-filter', 'direct-out');
+    expect(hosts()).toEqual(['85.175.96.254']);
+    expect(activeCount()).toBe('1');
+    expect(rows()[0].textContent).toContain('Direct');
+    expect(rows()[0].textContent).not.toContain('Direct (native)');
+    expect(optionTexts('monitoring-route-filter')).toEqual([
+      'All routes',
+      'Direct',
+      'proxy',
+    ]);
+    expect(byId('monitoring-close-all').disabled).toBe(true);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(hosts()).toEqual(['85.175.96.254']);
+    mocks.directDnsHistory.mockResolvedValue({
+      success: true,
+      data: { nativeDirect: { ipv4: [], ipv6: [] } },
+    });
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(activeCount()).toBe('0');
+    showTab('monitoring-tab-closed');
+    expect(hosts()).toEqual(['85.175.96.254']);
+    expect(rows()[0].textContent).not.toContain('Direct (native)');
+    choose('monitoring-route-filter', '');
+    expect(hosts()).toContain('unmatched.example.com');
   });
 });

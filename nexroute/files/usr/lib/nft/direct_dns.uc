@@ -29,13 +29,14 @@ function availability() {
     let installed = executable(IPMATCH);
     let relay = executable(BIN);
     let compatible = installed && relay &&
-        trim(exec.output([ IPMATCH, "--protocol-version" ]) ?? "") == "2" &&
-        trim(exec.output([ BIN, "integrated", "ipmatch-version" ]) ?? "") == "2";
+        trim(exec.output([ IPMATCH, "--protocol-version" ]) ?? "") == "3" &&
+        trim(exec.output([ BIN, "integrated", "ipmatch-version" ]) ?? "") == "3";
     return { installed, relay, compatible };
 }
 
 function candidate(rule) {
-    if (rule.ip_cidr != null || rule.rule_set != null)
+    if (rule.ip_cidr != null || rule.rule_set != null || rule.domain != null ||
+        rule.domain_suffix != null || rule.domain_keyword != null || rule.domain_regex != null)
         return true;
     for (let child in rule.rules ?? [])
         if (candidate(child))
@@ -44,7 +45,7 @@ function candidate(rule) {
 }
 
 function has_ip_candidate(plan) {
-    if (plan?.Version != 2)
+    if (plan?.Version != 3)
         return false;
     for (let section in plan.Sections ?? [])
         if (section.Action == "direct" && section.Enabled == true)
@@ -146,6 +147,7 @@ function remove_routes() {
 }
 
 function disarm() {
+    exec.ok([ "nft", "flush", "set", "inet", constants.NFT_TABLE_NAME, "direct_transport_active" ]);
     exec.ok([ "nft", "flush", "set", "inet", constants.NFT_TABLE_NAME, "direct_dns_active" ]);
 }
 

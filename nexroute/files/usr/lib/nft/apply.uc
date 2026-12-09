@@ -134,7 +134,7 @@ function capture_command(active) {
     return [ "nft", join("; ", map(commands, (command) => join(" ", command))) ];
 }
 
-function add_base(settings, excluded_router, excluded, native_dns) {
+function add_base(settings, excluded_router, excluded, native_dns, native_transport) {
     let system_tproxy_port = singbox_constants.SYSTEM_TPROXY_INBOUND_PORT;
 
     nft([ "add", "table", "inet", TABLE ]);
@@ -165,6 +165,8 @@ function add_base(settings, excluded_router, excluded, native_dns) {
     add_excluded_returns("dns_redirect", excluded);
     if (native_dns) {
         add_set("direct_dns_active", "{ type inet_proto; flags timeout; timeout 15s; }");
+        if (native_transport)
+            add_set("direct_transport_active", "{ type inet_proto; flags timeout; timeout 15s; }");
         add_chain("direct_dns_client", "{ }");
         add_chain("direct_dns_system", "{ }");
         add_chain("direct_dns_profiles", "{ }");
@@ -194,6 +196,12 @@ function add_base(settings, excluded_router, excluded, native_dns) {
     add_rule("mangle", [ "iifname", "@" + INTERFACES, "meta", "l4proto", "{ tcp, udp }", "th", "dport", "53", "return" ]);
     add_rule("mangle", [ "iifname", "@" + INTERFACES, "ip", "daddr", "@" + LOCAL4, "return" ]);
     add_rule("mangle", [ "iifname", "@" + INTERFACES, "ip6", "daddr", "@" + LOCAL6, "return" ]);
+    // Keep an existing flow on the direct path even after the DNS TTL expires.
+    // The mask excludes flows held by either sing-box inbound.
+    if (native_transport)
+        add_rule("mangle", [ "iifname", "@" + INTERFACES, "ct", "direction", "original",
+            "ct", "state", "{ new, established }", "ct", "mark", "&", "0x54000000", "==", constants.NFT_DIRECT_CT_MARK,
+            "meta", "l4proto", "{ tcp, udp }", "counter", "accept" ]);
     add_rule("mangle", [ "jump", "priority_rules" ]);
     for (let pair in [ [ "ip", FAKEIP4 ], [ "ip6", FAKEIP6 ] ])
         for (let proto in [ "tcp", "udp" ])
@@ -221,6 +229,10 @@ function add_base(settings, excluded_router, excluded, native_dns) {
     add_rule("mangle_output", [ "meta", "mark", "&", OUTBOUND_MARK, "==", OUTBOUND_MARK, "counter", "return" ]);
     // The resolver's own upstream queries never go through a section.
     add_rule("mangle_output", [ "meta", "l4proto", "{ tcp, udp }", "th", "dport", "53", "return" ]);
+    if (native_transport)
+        add_rule("mangle_output", [ "ct", "direction", "original", "ct", "state", "{ new, established }",
+            "ct", "mark", "&", "0x54000000", "==", constants.NFT_DIRECT_CT_MARK,
+            "meta", "l4proto", "{ tcp, udp }", "counter", "accept" ]);
     add_rule("mangle_output", [ "jump", "priority_output_rules" ]);
 }
 
@@ -267,17 +279,27 @@ function section_rule(m, family, match_args, match_source, mark) {
     return args;
 }
 
-function add_section_rule_pair(m, match4, match6) {
+// Label only an explicitly matched destination (static/provider IP or
+// verified DNS lease). Device-wide and port-only bypasses keep their verdict
+// but are not evidence of a domain/IP match.
+function add_section_priority_rule(chain, m, args, destination_match) {
+    if (destination_match && m.action == "bypass" && m.dynamic_direct)
+        add_rule(chain, [ ...slice(args, 0, length(args) - 2), "ct", "state", "{ new, established, related }",
+            "ct", "mark", "set", "ct", "mark", "|", constants.NFT_DIRECT_CT_MARK ]);
+    add_rule(chain, args);
+}
+
+function add_section_rule_pair(m, match4, match6, destination_match) {
     if (!m.sources.selected || length(m.sources.ips) > 0)
         for (let family in [ 4, 6 ])
-            add_rule("priority_rules", [ "iifname", "@" + INTERFACES, ...section_rule(m, family, family == 6 ? match6 : match4, true, FAKEIP_MARK) ]);
+            add_section_priority_rule("priority_rules", m, [ "iifname", "@" + INTERFACES, ...section_rule(m, family, family == 6 ? match6 : match4, true, FAKEIP_MARK) ], destination_match);
     if (length(m.sources.macs) > 0)
         for (let family in [ 4, 6 ])
-            add_rule("priority_rules", [ "iifname", "@" + INTERFACES, "ether", "saddr",
-                "{ " + join(", ", m.sources.macs) + " }", ...section_rule(m, family, family == 6 ? match6 : match4, false, FAKEIP_MARK) ]);
+            add_section_priority_rule("priority_rules", m, [ "iifname", "@" + INTERFACES, "ether", "saddr",
+                "{ " + join(", ", m.sources.macs) + " }", ...section_rule(m, family, family == 6 ? match6 : match4, false, FAKEIP_MARK) ], destination_match);
     if (!m.sources.selected || m.sources.system)
         for (let family in [ 4, 6 ])
-            add_rule("priority_output_rules", section_rule(m, family, family == 6 ? match6 : match4, false, ROUTER_MARK));
+            add_section_priority_rule("priority_output_rules", m, section_rule(m, family, family == 6 ? match6 : match4, false, ROUTER_MARK), destination_match);
 }
 
 function add_fully_routed_rules(m) {
@@ -289,41 +311,70 @@ function add_fully_routed_rules(m) {
     if (m.needs_fully_source_sets)
         for (let family in [ 4, 6 ])
             for (let proto in protocols)
-                add_rule("priority_rules", [ "iifname", "@" + INTERFACES, family == 6 ? "ip6" : "ip", "saddr",
+                add_section_priority_rule("priority_rules", m, [ "iifname", "@" + INTERFACES, family == 6 ? "ip6" : "ip", "saddr",
                     "@" + (family == 6 ? m.sets.fully_sources6 : m.sets.fully_sources), ...section_rule(m, family, transport(proto), false, FAKEIP_MARK) ]);
 
     if (length(m.fully.macs) > 0)
         for (let family in [ 4, 6 ])
             for (let proto in protocols)
-                add_rule("priority_rules", [ "iifname", "@" + INTERFACES, "ether", "saddr",
+                add_section_priority_rule("priority_rules", m, [ "iifname", "@" + INTERFACES, "ether", "saddr",
                     "{ " + join(", ", m.fully.macs) + " }", ...section_rule(m, family, transport(proto), false, FAKEIP_MARK) ]);
 
     if (m.fully.system)
         for (let family in [ 4, 6 ])
             for (let proto in protocols)
-                add_rule("priority_output_rules", section_rule(m, family, transport(proto), false, ROUTER_MARK));
+                add_section_priority_rule("priority_output_rules", m, section_rule(m, family, transport(proto), false, ROUTER_MARK));
+}
+
+// Separate per-section, per-family timeout sets. The relay installs only
+// verified DNS answers; preceding priority rules are never skipped.
+function add_dynamic_direct_rules(m) {
+    if (!m.dynamic_direct)
+        return;
+    let s = m.sets;
+    for (let family in [ 4, 6 ]) {
+        let ip = family == 6 ? "ip6" : "ip";
+        let addr = family == 6 ? "ipv6_addr" : "ipv4_addr";
+        let suffix = "" + family;
+        let gate = [ "meta", "l4proto", "@direct_transport_active" ];
+        let definitions = [
+            [ s["dns" + suffix], addr + " . " + addr, [ ip, "saddr", ".", ip, "daddr" ] ],
+            [ s["dns_mac" + suffix], "ether_addr . " + addr, [ "ether", "saddr", ".", ip, "daddr" ] ],
+            [ s["dns_srcmac" + suffix], "ether_addr . " + addr + " . " + addr, [ "ether", "saddr", ".", ip, "saddr", ".", ip, "daddr" ] ]
+        ];
+        for (let d in definitions) {
+            add_set(d[0], "{ type " + d[1] + "; flags timeout; size 4096; }");
+            add_section_priority_rule("priority_rules", m, [ "iifname", "@" + INTERFACES,
+                ...section_rule(m, family, [ ...gate, ...d[2], "@" + d[0] ], false, FAKEIP_MARK) ], true);
+        }
+        let system = s["dns_sys" + suffix];
+        add_set(system, "{ type " + addr + "; flags timeout; size 4096; }");
+        add_section_priority_rule("priority_output_rules", m,
+            section_rule(m, family, [ ...gate, ip, "daddr", "@" + system ], false, ROUTER_MARK), true);
+    }
 }
 
 function add_section_rules(m) {
     let s = m.sets;
     create_section_sets(m);
     add_fully_routed_rules(m);
+    add_dynamic_direct_rules(m);
 
     let port = (proto) => [ proto, "dport", "@" + s.ports ];
     if (m.needs_subnet_sets && !m.needs_port_set)
-        add_section_rule_pair(m, [ "ip", "daddr", "@" + s.subnets ], [ "ip6", "daddr", "@" + s.subnets6 ]);
+        add_section_rule_pair(m, [ "ip", "daddr", "@" + s.subnets ], [ "ip6", "daddr", "@" + s.subnets6 ], true);
     for (let proto in [ "tcp", "udp" ]) {
         if (m.needs_subnet_sets && m.needs_port_set)
-            add_section_rule_pair(m, [ "ip", "daddr", "@" + s.subnets, ...port(proto) ], [ "ip6", "daddr", "@" + s.subnets6, ...port(proto) ]);
+            add_section_rule_pair(m, [ "ip", "daddr", "@" + s.subnets, ...port(proto) ], [ "ip6", "daddr", "@" + s.subnets6, ...port(proto) ], true);
         else if (m.needs_port_set)
             add_section_rule_pair(m, port(proto), port(proto));
     }
     if (m.needs_ip_port_sets)
         for (let proto in [ "tcp", "udp" ])
-            add_section_rule_pair(m, [ "ip", "daddr", ".", proto, "dport", "@" + s.ip_ports ], [ "ip6", "daddr", ".", proto, "dport", "@" + s.ip6_ports ]);
+            add_section_rule_pair(m, [ "ip", "daddr", ".", proto, "dport", "@" + s.ip_ports ], [ "ip6", "daddr", ".", proto, "dport", "@" + s.ip6_ports ], true);
     if (m.needs_proto_port_sets)
         add_section_rule_pair(m, [ "ip", "daddr", ".", "meta", "l4proto", ".", "th", "dport", "@" + s.proto_ports ],
-            [ "ip6", "daddr", ".", "meta", "l4proto", ".", "th", "dport", "@" + s.proto6_ports ]);
+            [ "ip6", "daddr", ".", "meta", "l4proto", ".", "th", "dport", "@" + s.proto6_ports ], true);
 }
 
 function add_fakeip_output() {
@@ -377,7 +428,8 @@ function build() {
         push(kept, ...nft_sections.provider_sets(entry.matchers));
     lines = [];
     skipped = [];
-    add_base(settings, excluded.router, excluded, native_dns);
+    let native_transport = length(filter(planned.sections, (entry) => entry.matchers.dynamic_direct)) > 0;
+    add_base(settings, excluded.router, excluded, native_dns, native_transport);
     for (let entry in planned.sections)
         add_section_rules(entry.matchers);
     add_fakeip_output();

@@ -136,7 +136,7 @@ function write_config(checked) {
         exec.log("warn", "Native Direct DNS preparation failed: " + e.message);
         text = original;
         // A bad IP plan must not disable the established domain-only relay.
-        if (context.native_ipmatch?.Version == 2) {
+        if (context.native_ipmatch?.Version == 3) {
             try {
                 text = direct_dns.prepare(original, values, context.native_direct_rules, null);
                 if (text != original)
