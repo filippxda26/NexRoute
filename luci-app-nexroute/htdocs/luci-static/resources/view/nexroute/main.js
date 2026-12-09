@@ -16043,7 +16043,7 @@ function getRoute(connection) {
     }
     return null;
   }
-  if (connection.dnsEvent) {
+  if (connection.dnsEvent || connection.nativeDirect) {
     return { tag: DIRECT_ROUTE_TAG, label: _("Direct") };
   }
   const chains = Array.isArray(connection.chains) ? connection.chains : [];
@@ -16129,7 +16129,7 @@ function matchesConnectionFilters(connection, normalizedSearch) {
   if (selectedDeviceFilter !== ALL_FILTER_VALUE && getSource(connection).key !== selectedDeviceFilter) {
     return false;
   }
-  if (selectedRouteFilter === DIRECT_ROUTE_TAG && !connection.dnsEvent) {
+  if (selectedRouteFilter === DIRECT_ROUTE_TAG && !connection.dnsEvent && !connection.nativeDirect) {
     return false;
   }
   if (selectedRouteFilter !== ALL_FILTER_VALUE && getRouteFilterTag(getRoute(connection)?.tag) !== selectedRouteFilter) {
@@ -16179,6 +16179,9 @@ function trimClosedConnections() {
 function isMonitoringPaused() {
   return monitoringPaused || selectionHeld;
 }
+function isClashConnection(connection) {
+  return !connection.dnsEvent && !connection.nativeDirect;
+}
 function applyConnectionsPayload(payload) {
   if (isMonitoringPaused()) {
     pendingConnectionsPayload = payload;
@@ -16202,7 +16205,7 @@ function applyConnectionsPayload(payload) {
     });
   });
   Array.from(activeConnections.entries()).forEach(([id, connection]) => {
-    if (!connection.dnsEvent && !incomingIds.has(id)) {
+    if (isClashConnection(connection) && !incomingIds.has(id)) {
       activeConnections.delete(id);
       moveConnectionToClosed(connection, now);
     }
@@ -16353,7 +16356,7 @@ function renderControls() {
     const filtered = hasConnectionFilters();
     closeAllButton.textContent = filtered ? _("Close matching") : _("Close all");
     closeAllButton.title = filtered ? _("Close the connections that match the filters") : _("Close all connections");
-    closeAllButton.disabled = closingAll || !filteredActive.some((row2) => !row2.dnsEvent);
+    closeAllButton.disabled = closingAll || !filteredActive.some(isClashConnection);
   }
   if (autoRefreshInput) {
     autoRefreshInput.checked = !monitoringPaused;
@@ -16388,7 +16391,8 @@ function dnsIPMatchDetail(connection) {
     generation_changed: _("Rule set generation changed"),
     ipmatch_unavailable: _("IP matcher unavailable"),
     resolver_failed: _("Real DNS resolver failed"),
-    fakeip_answer: _("FakeIP answer")
+    fakeip_answer: _("FakeIP answer"),
+    transport_bypass_unavailable: _("Native transport bypass unavailable")
   };
   return [
     event.qtype === 1 ? "A" : event.qtype === 28 ? "AAAA" : "",
@@ -16413,10 +16417,10 @@ function toListItem(connection) {
     direct: route?.tag === DIRECT_ROUTE_TAG,
     network: getNetwork(connection),
     time: formatConnectionDuration(connection),
-    download: connection.dnsEvent && connection.download === void 0 ? "\u2014" : formatBytes2(connection.download),
-    upload: connection.dnsEvent && connection.upload === void 0 ? "\u2014" : formatBytes2(connection.upload),
+    download: (connection.dnsEvent || connection.nativeDirect) && connection.download === void 0 ? "\u2014" : formatBytes2(connection.download),
+    upload: (connection.dnsEvent || connection.nativeDirect) && connection.upload === void 0 ? "\u2014" : formatBytes2(connection.upload),
     closing: closingConnectionIds.has(connection.id),
-    nonClosable: connection.dnsEvent
+    nonClosable: !isClashConnection(connection)
   };
 }
 function isTextSelectionInsideList() {
@@ -16438,7 +16442,7 @@ function renderConnections(options = {}) {
   const closable = activeTab === "active";
   const sort = getShownSort();
   const recentDns = closable ? getRecentDns() : [];
-  const dnsVisible = recentDns.length > 0 || getVisibleConnections().some((row2) => row2.dnsEvent);
+  const dnsVisible = recentDns.length > 0 || getVisibleConnections().some((row2) => !isClashConnection(row2));
   if (loading && !dnsVisible) {
     container.replaceChildren(
       renderConnectionListState(_("Loading connections..."), {
@@ -16460,7 +16464,7 @@ function renderConnections(options = {}) {
     return;
   }
   const visibleConnections = getVisibleConnections().filter(
-    (row2) => !failed || row2.dnsEvent
+    (row2) => !failed || !isClashConnection(row2)
   );
   const primary = visibleConnections.length === 0 ? renderConnectionListState(
     closable ? _("No active connections") : _("No closed connections"),
@@ -16556,7 +16560,8 @@ function handleMonitoringValueCopy(event) {
   event.preventDefault();
 }
 async function closeConnection(connectionId) {
-  if (!connectionId || closingConnectionIds.has(connectionId) || activeConnections.get(connectionId)?.dnsEvent) {
+  const active = activeConnections.get(connectionId);
+  if (!connectionId || closingConnectionIds.has(connectionId) || !active || !isClashConnection(active)) {
     return;
   }
   closingConnectionIds.add(connectionId);
@@ -16585,7 +16590,7 @@ async function closeConnection(connectionId) {
   }
 }
 async function closeAllConnections() {
-  if (closingAll || !Array.from(activeConnections.values()).some((row2) => !row2.dnsEvent)) {
+  if (closingAll || !Array.from(activeConnections.values()).some(isClashConnection)) {
     return;
   }
   if (hasConnectionFilters()) {
@@ -16602,7 +16607,7 @@ async function closeAllConnections() {
     }
     const now = Date.now();
     activeConnections.forEach((connection, id) => {
-      if (!connection.dnsEvent) {
+      if (isClashConnection(connection)) {
         moveConnectionToClosed(connection, now);
         activeConnections.delete(id);
       }
@@ -16619,7 +16624,7 @@ async function closeAllConnections() {
   }
 }
 async function closeMatchingConnections() {
-  const ids = filterConnections(activeConnections).filter((row2) => !row2.dnsEvent).map(({ id }) => id);
+  const ids = filterConnections(activeConnections).filter(isClashConnection).map(({ id }) => id);
   if (ids.length === 0) {
     return;
   }
@@ -16910,9 +16915,46 @@ var lastDnsRefresh = 0;
 var dnsRefreshPending = false;
 var DNS_REFRESH_MS = 5e3;
 var DNS_ACTIVE_REFRESH_MS = 1e3;
+function applyNativeDirectSnapshot(snapshot) {
+  const now = Date.now();
+  for (const family of ["ipv4", "ipv6"]) {
+    const flows = snapshot?.[family];
+    const valid = Array.isArray(flows);
+    const seen = /* @__PURE__ */ new Set();
+    if (valid) {
+      for (const flow of flows) {
+        const id = "@native-direct:" + family + ":" + flow.id;
+        seen.add(id);
+        const old = activeConnections.get(id);
+        closedConnections.delete(id);
+        activeConnections.set(id, {
+          id,
+          nativeDirect: family,
+          chains: [DIRECT_ROUTE_TAG],
+          start: old?.start || new Date(now).toISOString(),
+          lastSeenAt: now,
+          metadata: {
+            sourceIP: flow.sourceIP,
+            destinationIP: flow.destinationIP,
+            sourcePort: flow.sourcePort,
+            destinationPort: flow.destinationPort,
+            network: flow.network
+          },
+          upload: flow.upload,
+          download: flow.download
+        });
+      }
+    }
+    activeConnections.forEach((row2, id) => {
+      if (row2.nativeDirect !== family || seen.has(id)) return;
+      activeConnections.delete(id);
+      if (valid) moveConnectionToClosed(row2, now);
+    });
+  }
+}
 function clearActiveDnsRows() {
   activeConnections.forEach((connection, id) => {
-    if (connection.dnsEvent) activeConnections.delete(id);
+    if (!isClashConnection(connection)) activeConnections.delete(id);
   });
   renderControls();
   renderConnections();
@@ -16938,6 +16980,7 @@ async function refreshDirectDnsHistory() {
       clearActiveDnsRows();
       return;
     }
+    applyNativeDirectSnapshot(result.data?.nativeDirect);
     const pending = /* @__PURE__ */ new Set();
     for (const event of directDnsActiveEvents(result.data)) {
       const id = "@direct-dns:" + event.id;
@@ -28457,7 +28500,7 @@ function createSectionContent(section2) {
     return value;
   };
   const ipmatchDescription = _(
-    "Resolve DNS through the router system DNS when a domain matches Direct rules or all returned IP addresses match supported IP rules of the section. Unsupported rules and ambiguous answers are handled by sing-box. Compact NexRoute APKs include both DNS components."
+    "For matching rules of this Direct section only, resolve through system DNS and bypass sing-box for subsequent TCP/UDP connections to verified addresses. Other traffic retains its normal routing. Temporary rules are scoped to the client and DNS lifetime; unsupported or detected conflicting answers fall back to sing-box."
   );
   o = section2.taboption(
     "settings",
