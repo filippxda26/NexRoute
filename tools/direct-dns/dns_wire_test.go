@@ -36,7 +36,7 @@ func TestWireGatePreservesUnsupportedQuestions(t *testing.T) {
 	for _, tc := range diagnosticPacketCases() {
 		t.Run(tc.name, func(t *testing.T) {
 			issue := checkDNSWire(tc.msg)
-			if (issue.reason != "") != (tc.status == "malformed") {
+			if (issue.reason != "") != (tc.status == "malformed" || tc.reason == "response_not_query") {
 				t.Fatalf("question %s/%s: wire issue %+v", tc.status, tc.reason, issue)
 			}
 		})
@@ -116,6 +116,30 @@ func TestMalformedDNSNeverReachesResolvers(t *testing.T) {
 	}
 	if len(p.malformedLogAt) != 2 {
 		t.Fatal("distinct rejection reasons were not logged")
+	}
+}
+
+func TestResponsePacketsNeverReachResolvers(t *testing.T) {
+	p := &policy{requestFailures: make(chan error, 1), failures: make(chan error, 1)}
+	for _, network := range []string{"udp", "tcp"} {
+		for opcode := byte(0); opcode < 16; opcode++ {
+			msg := query("example.test", 1)
+			msg[2] = 0x80 | opcode<<3
+			original := append([]byte(nil), msg...)
+			if issue := checkDNSWire(msg); issue.reason != "response_not_query" {
+				t.Fatalf("opcode %d: %+v", opcode, issue)
+			}
+			got, err := p.forwardWith(relayProfile{Port: 16100}, network, netip.MustParseAddr("192.0.2.1"), msg,
+				func(time.Duration) ([]byte, error) { t.Fatal("response reached system DNS"); return nil, nil },
+				func() ([]byte, error) { t.Fatal("response reached core"); return nil, nil },
+				func(ipMatchRequest) ipMatchResult { t.Fatal("response reached matcher"); return ipMatchResult{} })
+			if got != nil || !errors.Is(err, errMalformedDNSPacket) || !bytes.Equal(original, msg) {
+				t.Fatalf("%s opcode %d: got %x, err %v", network, opcode, got, err)
+			}
+		}
+	}
+	if len(p.requestFailures) != 0 || len(p.failures) != 0 {
+		t.Fatal("response packet triggered health check")
 	}
 }
 

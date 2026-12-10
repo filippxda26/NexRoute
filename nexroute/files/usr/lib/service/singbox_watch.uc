@@ -54,6 +54,16 @@ function failed_exit_code(services) {
     return null;
 }
 
+// Older procd builds may omit exit metadata. Never guess a signal or OOM
+// from an absent code; the lifecycle watcher already checks the kernel log.
+function respawn_details(event) {
+    if (event?.data?.service != "sing-box" || event.type != "instance.respawn")
+        return null;
+    let data = event.data;
+    return { pid: data.pid ?? null, exit_code: data.exit_code ?? null,
+        respawn_count: data.respawn_count ?? null, exit_signalled: data.exit_signalled ?? null };
+}
+
 function cleanup(exit_code) {
     return common.write_file(paths.pending_cleanup, exit_code + "\n") &&
         exec.ok([ constants.NEXROUTE_BIN, "sing_box_crash_cleanup", exit_code ]);
@@ -78,6 +88,17 @@ function monitor() {
         let event = { type: notification.type, data: notification.data };
         if (event.type == "instance.start" && event.data?.service == "sing-box")
             core_pid = health.sing_box_service_pid_from_value(services());
+        let details = respawn_details(event);
+        if (details != null) {
+            if (details.pid == null && core_pid > 0)
+                details.pid = core_pid;
+            if (details.exit_code == null) {
+                let instance = services()?.["sing-box"]?.instances?.[event.data.instance];
+                if (instance?.running === false)
+                    details.exit_code = instance.exit_code ?? null;
+            }
+            exec.log("warn", "sing-box respawn diagnostics " + sprintf("%J", details));
+        }
         let step = crash_step(event, core_pid);
         if (step != null)
             exec.ok([ constants.NEXROUTE_BIN, ...step ]);
@@ -117,4 +138,4 @@ function stop_worker() {
     return true;
 }
 
-return { paths, spec, should_cleanup, cleanup_event_key, failed_exit_code, monitor, start_worker, stop_worker };
+return { paths, spec, respawn_details, should_cleanup, cleanup_event_key, failed_exit_code, monitor, start_worker, stop_worker };

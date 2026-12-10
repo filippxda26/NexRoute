@@ -486,10 +486,7 @@ function crash_resume() {
 
 // netifd flushes every ip rule as it starts and a device going down takes its routes: after a
 // network restart the core and its table run with nothing routing to them.
-function restore_routing() {
-    let owner = common.own_pid();
-    if (!lock.acquire(paths.lock, owner))
-        return false;
+function restore_routing_locked() {
     let lost = fs.stat(paths.planned_stop) == null && nft_state.table_present(NFT_TABLE) &&
         health.sing_box_service_running() && !nexroute_running();
     if (lost) {
@@ -504,7 +501,14 @@ function restore_routing() {
             log("error", e.message);
         }
     }
-    let restored = lost && nexroute_running();
+    return lost && nexroute_running();
+}
+
+function restore_routing() {
+    let owner = common.own_pid();
+    if (!lock.acquire(paths.lock, owner))
+        return false;
+    let restored = restore_routing_locked();
     lock.release(paths.lock, owner);
     return restored;
 }
@@ -529,6 +533,10 @@ function reload_runtime(reason) {
     // writing is not taken for somebody else's change.
     let fingerprint = config_fingerprint();
 
+    // A monitored IPv6/other WAN trigger reaches reload directly. Restore
+    // flushed policy routes before deciding that a healthy core needs a restart.
+    if (reason == "pending_interface" || match(reason, /^interface_up:.+$/))
+        restore_routing_locked();
     if (!nexroute_running()) {
         if (nothing_to_run())
             return 0;

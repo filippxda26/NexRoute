@@ -30,6 +30,14 @@ t.test("a watcher that starts after procd gave up finds the crash in the service
     t.eq(watch.failed_exit_code(instance(null)), null);
 });
 
+t.test("respawn diagnostics report only available exit metadata", () => {
+    t.eq(watch.respawn_details({ type: "instance.respawn", data: { service: "sing-box", pid: 123, exit_code: 137, respawn_count: 2 } }),
+        { pid: 123, exit_code: 137, respawn_count: 2, exit_signalled: null });
+    t.eq(watch.respawn_details({ type: "instance.respawn", data: { service: "sing-box" } }),
+        { pid: null, exit_code: null, respawn_count: null, exit_signalled: null });
+    t.eq(watch.respawn_details({ type: "instance.stop", data: { service: "sing-box" } }), null);
+});
+
 let cleanups = [];
 
 function monitored(services, cleanup_status) {
@@ -88,7 +96,7 @@ t.test("a core procd respawns pauses the capture on its exit, naming the pid it 
     ubus.__reset();
     ubus.__on("service.list", () => ({ "sing-box": { instances: { instance1: { running: true, pid } } } }));
     let step = (argv) => { push(steps, join(" ", slice(argv, 1))); return {}; };
-    stub.commands([ [ "/usr/bin/nexroute sing_box_crash_pause", step ], [ "/usr/bin/nexroute sing_box_crash_resume", step ] ]);
+    stub.commands([ [ "logger", {} ], [ "/usr/bin/nexroute sing_box_crash_pause", step ], [ "/usr/bin/nexroute sing_box_crash_resume", step ] ]);
     fs.unlink(watch.paths.pending_cleanup);
     let uloop = require("uloop");
     let service = (name) => ({ service: name, instance: "instance1" });

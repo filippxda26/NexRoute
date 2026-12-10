@@ -17,14 +17,17 @@ type dnsWireIssue struct {
 }
 
 // Check the wire envelope without decoding arbitrary RDATA or allocating
-// per-name state on the common path. Unknown opcodes and extended label
-// encodings remain the core's responsibility.
+// per-name state on the common path. Response packets are never requests.
+// Non-QUERY opcodes and extended label encodings are handled separately.
 func checkDNSWire(msg []byte) dnsWireIssue {
 	bad := func(reason string) dnsWireIssue { return dnsWireIssue{reason: reason} }
 	if len(msg) < 12 {
 		return bad("short_header")
 	}
-	if msg[2]&0xf8 != 0 { // QR or non-QUERY opcode
+	if msg[2]&0x80 != 0 {
+		return bad("response_not_query")
+	}
+	if msg[2]&0x78 != 0 { // non-QUERY opcode
 		return dnsWireIssue{}
 	}
 	questions := int(binary.BigEndian.Uint16(msg[4:6]))

@@ -283,6 +283,19 @@ t.test("the triggers reload on a config change and on the monitored interfaces",
     t.eq(split(initd.triggers(), "\n")[0], "delay\t2000");
 });
 
+t.test("dual-stack WAN triggers share a procd command only when both are monitored", () => {
+    fresh({ enable_badwan_interface_monitoring: "1", badwan_monitored_interfaces: "wan wan_6" });
+    t.ok(index(split(initd.triggers(), "\n"), "interface\tinterface.*.up\twan_6\t/etc/init.d/nexroute\thandle_wan_up\t") >= 0);
+    let reloads = [];
+    hooks(true, [ [ "/etc/init.d/nexroute reload", (argv) => { push(reloads, argv[2]); return {}; } ] ]);
+    running = true;
+    initd.wan_up();
+    t.eq(reloads, [ "interface_up:wan+wan_6" ]);
+    stub.restore();
+    fresh({ enable_badwan_interface_monitoring: "1", badwan_monitored_interfaces: "wan_6" });
+    t.ok(index(split(initd.triggers(), "\n"), "interface\tinterface.*.up\twan_6\t/etc/init.d/nexroute\treload\tinterface_up:wan_6") >= 0);
+});
+
 t.test("a restart is one action for whoever asked, with the stop and start inside it", () => {
     fresh();
     let nested = [];

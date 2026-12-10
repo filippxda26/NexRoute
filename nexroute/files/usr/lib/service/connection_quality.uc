@@ -579,7 +579,9 @@ function event_dns(tag) {
         let result = dns_probe(selected ?? "example.com", kind);
         emit("event.dns", {
             requested_tag: tag, scope: selected ? "configured_server" : "normal_core_path",
-            cache_disabled: selected != null, transport: server?.type ?? null,
+            cache_disabled: selected != null,
+            external_dns_checked: selected != null,
+            transport: server?.type ?? null,
             configured_family: dns_server_family(server?.server ?? ""),
             query_type: kind, ...result
         }, result.status == "ok" ? "info" : "warn");

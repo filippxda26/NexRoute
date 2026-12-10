@@ -185,7 +185,10 @@ function wan_up() {
     lock.consume_request(paths.start_retry);
     if (!monitored("wan"))
         return 0;
-    return exec.run([ SERVICE_INIT, "reload", INTERFACE_UP + "wan" ]);
+    // When both WAN families are monitored the trigger command is identical.
+    // procd merges pending commands and requeues events received during a run.
+    let group = monitored("wan_6") ? "wan+wan_6" : "wan";
+    return exec.run([ SERVICE_INIT, "reload", INTERFACE_UP + group ]);
 }
 
 // The procd triggers as the tab separated lines the init script turns into
@@ -199,8 +202,12 @@ function triggers() {
     ];
     if (common.option(values, "enable_badwan_interface_monitoring", "") == "1")
         for (let name in common.words(common.option(values, "badwan_monitored_interfaces", "")))
-            if (name != "wan")
-                push(lines, "interface\tinterface.*.up\t" + name + "\t" + SERVICE_INIT + "\treload\t" + INTERFACE_UP + name);
+            if (name != "wan") {
+                if (name == "wan_6" && monitored("wan"))
+                    push(lines, "interface\tinterface.*.up\twan_6\t" + SERVICE_INIT + "\thandle_wan_up\t");
+                else
+                    push(lines, "interface\tinterface.*.up\t" + name + "\t" + SERVICE_INIT + "\treload\t" + INTERFACE_UP + name);
+            }
     return join("\n", lines) + "\n";
 }
 

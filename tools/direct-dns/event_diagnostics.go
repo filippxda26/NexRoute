@@ -254,7 +254,9 @@ func (d *eventDiagnostics) run(ctx context.Context) {
 					relayLog(syslog.LOG_INFO, "network event: trigger=%s main_default_ipv4=%s main_default_ipv6=%s", e.kind, v4, v6)
 				}
 			}
-			if e.kind == "core_dns_failure" && allow("dns_probe", 60*time.Second) {
+			// Resolution probes are diagnostic only. They never enter the
+			// local forwarding lease/fail-open loop.
+			if (e.kind == "core_dns_failure" || e.kind == "forward_failure") && allow("dns_probe", 60*time.Second) {
 				library := "/usr/lib/nexroute"
 				_, err := diagnosticCommand(ctx, 12*time.Second, "ucode", "-L", library, library+"/service/connection_quality.uc", "event-dns", e.tag)
 				if err != nil && ctx.Err() == nil {
