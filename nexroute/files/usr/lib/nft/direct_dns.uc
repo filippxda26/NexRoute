@@ -18,7 +18,7 @@ const TABLE = constants.RT_TABLE_NAME;
 
 function spec() {
     return { name: "nexroute-direct-dns", command: [ BIN, "integrated", "run", ACTIVE, PID ],
-        pid_file: PID, env: {}, respawn: false };
+        pid_file: PID, env: {}, respawn: [ "3600", "30", "0" ], keep_on_unready: true };
 }
 
 function executable(path) {
@@ -198,6 +198,8 @@ function activate() {
         remove_routes();
         return false;
     }
+    if (!workers.running(spec()))
+        exec.log("warn", "Native Direct DNS not ready; original DNS capture remains active while procd retries every 30 seconds");
     // Do not reset ordinary DNS flows of unrelated devices. Existing flows
     // naturally pick up the scoped redirect after their conntrack entry expires.
     return true;

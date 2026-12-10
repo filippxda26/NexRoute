@@ -23,7 +23,7 @@ function payload(worker) {
         stderr: true
     };
     if (worker.respawn != false)
-        instance.respawn = [ "3600", "5", "0" ];
+        instance.respawn = type(worker.respawn) == "array" ? worker.respawn : [ "3600", "5", "0" ];
     if (worker.data != null)
         instance.data = worker.data;
     return { name: worker.name, instances: { [worker.instance ?? "worker"]: instance } };
@@ -82,6 +82,10 @@ function start(worker) {
             return true;
         sleep(1000);
     }
+    // Optional services may stay registered in fail-open mode while their
+    // prerequisites recover. All other workers still require readiness.
+    if (worker.keep_on_unready == true && worker.respawn != false)
+        return true;
     stop(worker);
     return false;
 }

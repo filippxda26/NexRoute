@@ -27,7 +27,10 @@ func checkDNSWire(msg []byte) dnsWireIssue {
 	if msg[2]&0x80 != 0 {
 		return bad("response_not_query")
 	}
-	if msg[2]&0x78 != 0 { // non-QUERY opcode
+	opcode := (msg[2] >> 3) & 15
+	// DSO has a TLV body rather than DNS sections. Unknown opcodes are
+	// answered locally with NOTIMP, without reflecting their bodies.
+	if opcode != 0 && opcode != 4 && opcode != 5 {
 		return dnsWireIssue{}
 	}
 	questions := int(binary.BigEndian.Uint16(msg[4:6]))
@@ -41,13 +44,16 @@ func checkDNSWire(msg []byte) dnsWireIssue {
 	if questions > 1 {
 		return bad("multiple_questions")
 	}
+	if (opcode == 4 || opcode == 5) && questions != 1 {
+		return bad("missing_zone_question")
+	}
 
 	off := 12
 	for i := 0; i < questions+records; i++ {
 		question := i < questions
 		end, reason := dnsWireNameEnd(msg, off, question)
-		if reason == "unchecked_extended_label" {
-			return dnsWireIssue{} // do not reject an unrecognized encoding
+		if reason == "unchecked_extended_label" && opcode == 0 {
+			return dnsWireIssue{} // preserve existing QUERY compatibility
 		}
 		if reason != "" {
 			return bad(reason)
@@ -56,6 +62,10 @@ func checkDNSWire(msg []byte) dnsWireIssue {
 		if question {
 			if len(msg)-off < 4 {
 				return bad("truncated_question")
+			}
+			// UPDATE and NOTIFY carry a single SOA zone/question.
+			if (opcode == 4 || opcode == 5) && binary.BigEndian.Uint16(msg[off:off+2]) != 6 {
+				return bad("invalid_zone_type")
 			}
 			off += 4
 			continue

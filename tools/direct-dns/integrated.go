@@ -59,6 +59,7 @@ type policy struct {
 	malformedMu sync.Mutex
 	malformedLogAt map[string]time.Time
 	diagnostics *eventDiagnostics
+	quota relayQuota
 	history dnsHistory
 	ipmatch *ipmatchClient
 	native *nativeBypass
@@ -734,6 +735,10 @@ func healthQuestion(name string) []byte {
 // Check the real marked, transparent return path, not just listener readiness.
 // The reserved health name is answered locally by the alias-only core rule.
 func checkForwarding(p relayPlan) error {
+	return inspectForwarding(p).err()
+}
+
+func inspectForwarding(p relayPlan) forwardingHealth {
 	type probe struct {
 		network, target string
 		source netip.Addr
@@ -752,9 +757,11 @@ func checkForwarding(p relayPlan) error {
 			}
 		}
 	}
-	results := make(chan error, len(probes))
-	for _, q := range probes {
-		go func(q probe) {
+	// Keep all failures, in probe order, with independent component status.
+	type probeResult struct { index int; err error }
+	results := make(chan probeResult, len(probes))
+	for i, q := range probes {
+		go func(i int, q probe) {
 			name := "localhost"
 			if q.core {
 				name = healthName
@@ -766,16 +773,22 @@ func checkForwarding(p relayPlan) error {
 			if err != nil {
 				err = fmt.Errorf("DNS preflight %s %s: %w", q.network, q.target, err)
 			}
-			results <- err
-		}(q)
+			results <- probeResult{i, err}
+		}(i, q)
 	}
-	var first error
+	ordered := make([]error, len(probes))
 	for range probes {
-		if err := <-results; err != nil && first == nil {
-			first = err
-		}
+		result := <-results
+		ordered[result.index] = result.err
 	}
-	return first
+	var report forwardingHealth
+	for i, q := range probes {
+		component := &report.dnsmasq
+		if q.core { component = &report.core }
+		component.checked++
+		if ordered[i] != nil { component.failures = append(component.failures, ordered[i]) }
+	}
+	return report
 }
 
 func clearRelayConnections(p relayPlan) {
@@ -872,7 +885,18 @@ func redirectPlan(p relayPlan) string {
 	}
 	return b.String()
 }
-func runIntegrated(planPath, pidPath string) error {
+func runIntegrated(planPath, pidPath string) (resultErr error) {
+	captureActive := false
+	// Keep bounded failure metadata independently of the worker PID and DNS
+	// history. Startup retry failures must not erase the last runtime fail-open.
+	defer func() {
+		if resultErr != nil {
+			if err := saveRelayFailure(filepath.Dir(pidPath), captureActive, resultErr); err != nil {
+				relayLog(syslog.LOG_WARNING, "native DNS could not save failure diagnostics: %v", err)
+			}
+			relayLog(syslog.LOG_ERR, "native DNS worker failed: %v", resultErr)
+		}
+	}()
 	b, e := os.ReadFile(planPath)
 	if e != nil {
 		return e
@@ -912,7 +936,9 @@ func runIntegrated(planPath, pidPath string) error {
 	}
 	historyPath := filepath.Join(filepath.Dir(pidPath), "dns-history.json")
 	pol.history.restore(historyPath)
-	slots := make(chan struct{}, 256)
+	// Keep TCP idle connections and UDP bursts from exhausting each other.
+	tcpSlots := make(chan struct{}, 64)
+	udpSlots := make(chan struct{}, 192)
 	var closers []io.Closer
 	defer func() {
 		for _, c := range closers {
@@ -943,20 +969,20 @@ func runIntegrated(planPath, pidPath string) error {
 		}
 		closers = append(closers, t)
 		prf := profile{Allowed: []netip.Prefix{netip.MustParsePrefix("0.0.0.0/0"), netip.MustParsePrefix("::/0")}, integrated: pol, relay: pr}
-		go serveTCP(t, prf, relayMark, slots)
+		go serveTCP(t, prf, relayMark, tcpSlots)
 		u4, e := listenRelayUDP("udp4", &net.UDPAddr{IP: net.IPv4zero, Port: addr.Port})
 		if e != nil {
 			return e
 		}
 		closers = append(closers, u4)
-		go serveUDP(u4, prf, relayMark, slots)
+		go serveUDP(u4, prf, relayMark, udpSlots)
 		if p.IPv6 {
 			u6, e := listenRelayUDP("udp6", &net.UDPAddr{IP: net.IPv6zero, Port: addr.Port})
 			if e != nil {
 				return e
 			}
 			closers = append(closers, u6)
-			go serveUDP(u6, prf, relayMark, slots)
+			go serveUDP(u6, prf, relayMark, udpSlots)
 		}
 	}
 	disarm()
@@ -964,8 +990,9 @@ func runIntegrated(planPath, pidPath string) error {
 	if e = nftScript(redirectPlan(p)); e != nil {
 		return e
 	}
-	if e = checkForwarding(p); e != nil {
-		return e
+	if report := inspectForwarding(p); report.err() != nil {
+		logForwardingHealth("preflight", report)
+		return fmt.Errorf("native DNS preflight failed: %s", report)
 	}
 	if pol.native != nil {
 		pol.native.start()
@@ -974,6 +1001,7 @@ func runIntegrated(planPath, pidPath string) error {
 	if e = arm(); e != nil {
 		return e
 	}
+	captureActive = true
 	defer func() { disarm(); clearRelayConnections(p) }()
 	relayLog(syslog.LOG_INFO, "Native Direct DNS preflight passed; scoped capture active")
 	if e = atomicFile(pidPath, []byte(fmt.Sprint(os.Getpid())+"\n")); e != nil {
@@ -1010,11 +1038,20 @@ func runIntegrated(planPath, pidPath string) error {
 			// A refused or timed-out individual query is not proof of a broken relay.
 			// The existing preflight probes run concurrently and each is bounded
 			// to 1.5 seconds, so even two checks fit within the capture lease.
-			if failure := confirmForwardingFailure(func() error { return checkForwarding(p) }); failure != nil {
-				return fmt.Errorf("native DNS forwarding health check failed; restoring original capture: %w", failure)
+			first, retry, confirmed := confirmForwardingHealth(func() forwardingHealth { return inspectForwarding(p) })
+			if first.err() != nil {
+				logForwardingHealth("first", first)
+				logForwardingHealth("retry", retry)
+			}
+			if confirmed {
+				return fmt.Errorf("native DNS forwarding health check failed; restoring original capture: first [%s]; retry [%s]", first, retry)
 			}
 			nextHealthCheck = time.Now().Add(5 * time.Second)
-			relayLog(syslog.LOG_WARNING, "native DNS request failed; local forwarding health check passed (external DNS not checked): %v", err)
+			if first.err() != nil {
+				relayLog(syslog.LOG_WARNING, "native DNS health check inconclusive or recovered; first [%s]; retry [%s]; external DNS not checked: %v", first, retry, err)
+			} else {
+				relayLog(syslog.LOG_WARNING, "native DNS request failed; local forwarding health check passed [%s] (external DNS not checked): %v", first, err)
+			}
 		case <-tick.C:
 			if pol.native != nil { pol.native.renew() }
 			if e = arm(); e != nil {

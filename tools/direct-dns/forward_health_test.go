@@ -4,6 +4,8 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -67,6 +69,46 @@ func TestConfirmForwardingFailure(t *testing.T) {
 				t.Fatalf("got %v after %d probes", err, calls)
 			}
 		})
+	}
+}
+
+func TestIndependentForwardingHealth(t *testing.T) {
+	ok := forwardingComponent{checked: 2}
+	bad := forwardingComponent{checked: 2, failures: []error{errors.New("tcp timeout"), errors.New("udp timeout")}}
+	healthy := forwardingHealth{dnsmasq: ok, core: ok}
+	system := forwardingHealth{dnsmasq: bad, core: ok}
+	core := forwardingHealth{dnsmasq: ok, core: bad}
+	for _, tc := range []struct {
+		first, retry forwardingHealth
+		want bool
+		calls int
+	}{
+		{healthy, healthy, false, 1},
+		{system, healthy, false, 2},
+		{system, core, false, 2},
+		{system, system, true, 2},
+		{core, core, true, 2},
+	} {
+		calls := 0
+		_, _, confirmed := confirmForwardingHealth(func() forwardingHealth {
+			calls++
+			if calls == 1 { return tc.first }
+			return tc.retry
+		})
+		if confirmed != tc.want || calls != tc.calls { t.Fatalf("confirmed=%v calls=%d", confirmed, calls) }
+	}
+	for _, part := range []string{"dnsmasq=failed(2/2)", "tcp timeout", "udp timeout", "sing-box=ok(2/2)"} {
+		if !strings.Contains(system.String(), part) { t.Fatalf("missing %q: %s", part, system) }
+	}
+}
+
+func TestLastFailOpenSurvivesStartupRetry(t *testing.T) {
+	dir := t.TempDir()
+	if err := saveRelayFailure(dir, true, errors.New("runtime outage")); err != nil { t.Fatal(err) }
+	if err := saveRelayFailure(dir, false, errors.New("startup retry")); err != nil { t.Fatal(err) }
+	for name, want := range map[string]string{"last-fail-open.json": "runtime outage", "last-failure.json": "startup retry"} {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil || !strings.Contains(string(data), want) { t.Fatalf("%s: %s %v", name, data, err) }
 	}
 }
 

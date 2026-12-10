@@ -95,7 +95,11 @@ func TestAssignedDNSOpcodesRetainForwarding(t *testing.T) {
 	for _, opcode := range []byte{0, 4, 5, 6} {
 		for _, network := range []string{"udp", "tcp"} {
 			t.Run(fmt.Sprintf("%s_opcode_%d", network, opcode), func(t *testing.T) {
-				msg := query("example.test", 1)
+				qtype := uint16(1)
+				if opcode == 4 || opcode == 5 {
+					qtype = 6
+				}
+				msg := query("example.test", qtype)
 				msg[2] = opcode<<3 | 1
 				p := &policy{}
 				calls := 0

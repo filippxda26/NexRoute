@@ -418,14 +418,12 @@ func serveUDP(c *net.UDPConn, p profile, mark int, slots chan struct{}) {
 		if !contains(p.Allowed, src.Addr()) || n < 12 {
 			continue
 		}
-		select {
-		case slots <- struct{}{}:
-		default:
+		if !acquireRelaySlot(p.integrated, slots, src.Addr(), "udp") {
 			continue
 		}
 		msg := append([]byte(nil), b[:n]...)
 		go func() {
-			defer func() { <-slots }()
+			defer releaseRelaySlot(p.integrated, slots, src.Addr())
 			response, err := p.forward("udp", src.Addr(), mark, msg)
 			if p.integrated != nil && p.integrated.diagnostics != nil {
 				p.integrated.diagnostics.observeDNS(p.relay, "udp", src, msg, response, err)
@@ -442,7 +440,11 @@ func serveUDP(c *net.UDPConn, p profile, mark int, slots chan struct{}) {
 			if p.integrated == nil {
 				c.WriteToUDPAddrPort(response, src)
 			} else if _, _, err := c.WriteMsgUDPAddrPort(response, control, src); err != nil {
-				p.integrated.reportUDPFailure(err)
+				if errors.Is(err, syscall.ENOBUFS) || errors.Is(err, syscall.EAGAIN) {
+					p.integrated.noteOverload("udp")
+				} else {
+					p.integrated.reportUDPFailure(err)
+				}
 			}
 		}()
 	}
@@ -458,14 +460,12 @@ func serveTCP(l *net.TCPListener, p profile, mark int, slots chan struct{}) {
 			c.Close()
 			continue
 		}
-		select {
-		case slots <- struct{}{}:
-		default:
+		if !acquireRelaySlot(p.integrated, slots, src, "tcp") {
 			c.Close()
 			continue
 		}
 		go func() {
-			defer func() { <-slots; c.Close() }()
+			defer func() { releaseRelaySlot(p.integrated, slots, src); c.Close() }()
 			for {
 				c.SetDeadline(time.Now().Add(15 * time.Second))
 				msg, err := readFrame(c)

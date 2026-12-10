@@ -143,6 +143,41 @@ func TestResponsePacketsNeverReachResolvers(t *testing.T) {
 	}
 }
 
+func TestUpdateNotifyWireEnvelope(t *testing.T) {
+	for _, opcode := range []byte{4, 5} {
+		valid := query("example.test", 6)
+		valid[2] = opcode << 3
+		if issue := checkDNSWire(valid); issue.reason != "" {
+			t.Fatalf("valid opcode %d: %+v", opcode, issue)
+		}
+		badCounts := make([]byte, 1281)
+		badCounts[2] = opcode << 3
+		binary.BigEndian.PutUint16(badCounts[4:6], 256)
+		binary.BigEndian.PutUint16(badCounts[10:12], 4107)
+		badType := query("example.test", 1)
+		badType[2] = opcode << 3
+		noZone := make([]byte, 12)
+		noZone[2] = opcode << 3
+		for _, tc := range []struct{ msg []byte; reason string }{
+			{badCounts, "counts_exceed_length"},
+			{badType, "invalid_zone_type"},
+			{noZone, "missing_zone_question"},
+			{append(append([]byte(nil), valid...), 0), "trailing_bytes"},
+		} {
+			if issue := checkDNSWire(tc.msg); issue.reason != tc.reason {
+				t.Fatalf("opcode %d: got %+v, want %s", opcode, issue, tc.reason)
+			}
+			p := &policy{requestFailures: make(chan error, 1)}
+			for _, network := range []string{"udp", "tcp"} {
+				got, err := p.forwardWith(relayProfile{Port: 16100}, network, netip.MustParseAddr("192.0.2.1"), tc.msg, nil, nil, nil)
+				if got != nil || !errors.Is(err, errMalformedDNSPacket) || len(p.requestFailures) != 0 {
+					t.Fatalf("malformed opcode %d reached forwarding: %x %v", opcode, got, err)
+				}
+			}
+		}
+	}
+}
+
 func FuzzCheckDNSWire(f *testing.F) {
 	tcp, udp := observedMalformedDNSPackets()
 	f.Add(tcp)

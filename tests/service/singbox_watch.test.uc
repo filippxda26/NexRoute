@@ -140,6 +140,14 @@ t.test("the watcher is a respawning procd service found again by its command lin
     t.ok(!worker.is_worker(spec, common.own_pid()), "a process running something else");
 });
 
+t.test("optional workers can use an independent respawn delay without changing other workers", () => {
+    let optional = worker.payload({ name: "test-dns", command: [ "/usr/bin/nexroute-direct-dns" ],
+        respawn: [ "3600", "30", "0" ], keep_on_unready: true });
+    t.eq(optional.instances.worker.respawn, [ "3600", "30", "0" ]);
+    t.eq(worker.payload(watch.spec()).instances.watch.respawn, [ "3600", "5", "0" ]);
+    t.eq(worker.payload({ name: "test-no-respawn", command: [ "/bin/true" ], respawn: false }).instances.worker.respawn, null);
+});
+
 t.test("stopping the watcher never signals a pid that is not the watcher", () => {
     fs.writefile(watch.paths.pid, common.own_pid() + "\n");
     stub.commands([ [ "ubus call service delete", { status: 4 } ], [ "ubus call service list", { stdout: "{\"nexroute-singbox-watch\":{}}" } ] ]);
