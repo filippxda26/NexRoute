@@ -645,6 +645,10 @@ func (p *policy) forwardWith(profile relayProfile, network string, src netip.Add
 		p.reportMalformedDNS(profile, network, src, msg, issue)
 		return nil, errMalformedDNSPacket
 	}
+	if local := dnsOpcodeNotImplemented(msg); local != nil {
+		p.reportUnsupportedDNSOpcode(profile, network, src, msg)
+		return local, nil
+	}
 	started := time.Now()
 	path := "core"
 	defer func() {

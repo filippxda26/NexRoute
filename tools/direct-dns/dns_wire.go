@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"log/syslog"
 	"net/netip"
 	"time"
@@ -111,24 +112,63 @@ func dnsWireNameEnd(msg []byte, off int, question bool) (int, string) {
 	return 0, "truncated_name"
 }
 
-// Malformed traffic is not an upstream outage. Log it independently with
-// a bounded rate per reason, without waking the forwarding health check.
-func (p *policy) reportMalformedDNS(profile relayProfile, network string, src netip.Addr, msg []byte, issue dnsWireIssue) {
+// Bound locally handled packet notices independently of upstream failures.
+// Callers use a fixed set of reason/opcode keys, not client-controlled strings.
+func (p *policy) allowLocalDNSNotice(key string) bool {
 	now := time.Now()
 	p.malformedMu.Lock()
+	defer p.malformedMu.Unlock()
 	if p.malformedLogAt == nil {
 		p.malformedLogAt = make(map[string]time.Time)
 	}
-	if now.Before(p.malformedLogAt[issue.reason]) {
-		p.malformedMu.Unlock()
+	if now.Before(p.malformedLogAt[key]) {
+		return false
+	}
+	p.malformedLogAt[key] = now.Add(5 * time.Second)
+	return true
+}
+
+// Malformed traffic is not an upstream outage.
+func (p *policy) reportMalformedDNS(profile relayProfile, network string, src netip.Addr, msg []byte, issue dnsWireIssue) {
+	if !p.allowLocalDNSNotice(issue.reason) {
 		return
 	}
-	p.malformedLogAt[issue.reason] = now.Add(5 * time.Second)
-	p.malformedMu.Unlock()
 	action := "drop"
 	if network == "tcp" {
 		action = "close"
 	}
 	relayLog(syslog.LOG_WARNING, "native DNS rejected malformed packet: profile %d %s source=%s packet_status=malformed packet_reason=%s trailing_bytes=%d action=%s %s",
 		profile.Port, network, src, issue.reason, issue.trailing, action, inspectDNSQuestion(msg).String())
+}
+
+// IQUERY is obsolete (RFC 3425); STATUS is not implemented by this relay.
+// RFC 8906 recommends NOTIMP for unimplemented or unknown opcodes.
+// Preserve forwarding for QUERY, NOTIFY, UPDATE and DSO. Do not send an
+// answer to a packet already marked as a response, or a truncated header.
+func dnsOpcodeNotImplemented(msg []byte) []byte {
+	if len(msg) < 12 || msg[2]&0x80 != 0 {
+		return nil
+	}
+	opcode := (msg[2] >> 3) & 15
+	switch opcode {
+	case 0, 4, 5, 6:
+		return nil
+	}
+	// The body of an unimplemented opcode need not follow QUERY layout.
+	// Use a header-only answer with the original ID, opcode and RD bit.
+	// Clear all counts and other flags; do not reflect untrusted payload.
+	response := make([]byte, 12)
+	copy(response[:2], msg[:2])
+	response[2] = 0x80 | (msg[2] & 0x79)
+	response[3] = 4 // NOTIMP
+	return response
+}
+
+func (p *policy) reportUnsupportedDNSOpcode(profile relayProfile, network string, src netip.Addr, msg []byte) {
+	opcode := (msg[2] >> 3) & 15
+	if !p.allowLocalDNSNotice(fmt.Sprintf("notimp_opcode_%d", opcode)) {
+		return
+	}
+	relayLog(syslog.LOG_INFO, "native DNS unsupported opcode answered locally: profile %d %s source=%s packet_status=unsupported action=notimp response_rcode=4 %s",
+		profile.Port, network, src, inspectDNSQuestion(msg).String())
 }
