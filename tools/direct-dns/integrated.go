@@ -58,6 +58,7 @@ type policy struct {
 	requestFailures chan error
 	malformedMu sync.Mutex
 	malformedLogAt map[string]time.Time
+	diagnostics *eventDiagnostics
 	history dnsHistory
 	ipmatch *ipmatchClient
 	native *nativeBypass
@@ -902,6 +903,7 @@ func runIntegrated(planPath, pidPath string) error {
 	}
 	pol.failures = make(chan error, 1)
 	pol.requestFailures = make(chan error, 1)
+	pol.diagnostics = newEventDiagnostics()
 	if p.IPMatch != nil {
 		client, stop := launchIPMatcher(planPath)
 		pol.ipmatch = client
@@ -983,6 +985,8 @@ func runIntegrated(planPath, pidPath string) error {
 	defer pol.history.publish(historyPath)
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)
 	defer stop()
+	go pol.diagnostics.run(ctx)
+	go pol.diagnostics.watchCoreLog(ctx)
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
 	historyTick := time.NewTicker(500 * time.Millisecond)

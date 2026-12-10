@@ -427,6 +427,9 @@ func serveUDP(c *net.UDPConn, p profile, mark int, slots chan struct{}) {
 		go func() {
 			defer func() { <-slots }()
 			response, err := p.forward("udp", src.Addr(), mark, msg)
+			if p.integrated != nil && p.integrated.diagnostics != nil {
+				p.integrated.diagnostics.observeDNS(p.relay, "udp", src, msg, response, err)
+			}
 			if err != nil {
 				if p.integrated == nil || errors.Is(err, errMalformedDNSPacket) {
 					return
@@ -470,6 +473,9 @@ func serveTCP(l *net.TCPListener, p profile, mark int, slots chan struct{}) {
 					return
 				}
 				response, err := p.forward("tcp", src, mark, msg)
+				if p.integrated != nil && p.integrated.diagnostics != nil {
+					p.integrated.diagnostics.observeDNS(p.relay, "tcp", c.RemoteAddr().(*net.TCPAddr).AddrPort(), msg, response, err)
+				}
 				if err != nil {
 					if p.integrated == nil || errors.Is(err, errMalformedDNSPacket) {
 						return

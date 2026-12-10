@@ -558,6 +558,39 @@ function sample() {
     emit("sample", { phase: "end" });
 }
 
+// An event-triggered probe is independent of the periodic quality-log setting.
+// Reuse an existing cache-disabled, per-server rule when available. Otherwise
+// test the normal core DNS path, explicitly without attributing it to a server.
+function event_dns(tag) {
+    let settings = uci.get_all(constants.NEXROUTE_CONFIG_NAME, "settings") ?? {};
+    let config = common.read_json_file(sb.config_path(settings));
+    let selected = null;
+    for (let rule in config?.dns?.rules ?? []) {
+        if (rule.server == tag && rule.inbound == sb.DNS_INBOUND_TAG && rule.disable_cache == true &&
+            type(rule.domain) == "string" && match(rule.domain, /^nexroute-quality-[0-9]+[.]example[.]com$/)) {
+            selected = rule.domain;
+            break;
+        }
+    }
+    let server = selected ? filter(config?.dns?.servers ?? [], (item) => item.tag == tag)[0] : null;
+    if (!server)
+        selected = null;
+    for (let kind in [ "A", "AAAA" ]) {
+        let result = dns_probe(selected ?? "example.com", kind);
+        emit("event.dns", {
+            requested_tag: tag, scope: selected ? "configured_server" : "normal_core_path",
+            cache_disabled: selected != null, transport: server?.type ?? null,
+            configured_family: dns_server_family(server?.server ?? ""),
+            query_type: kind, ...result
+        }, result.status == "ok" ? "info" : "warn");
+    }
+}
+
+if (ARGV[0] == "event-dns" && (sourcepath(1) == null || sourcepath(1) == "")) {
+    event_dns(ARGV[1] ?? "");
+    exit(0);
+}
+
 if (ARGV[0] == "tcp-probe" && (sourcepath(1) == null || sourcepath(1) == "")) {
     let family = int(ARGV[3]);
     let port = int(ARGV[2]);
