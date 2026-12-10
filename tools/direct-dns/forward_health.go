@@ -26,12 +26,8 @@ func relayLog(priority syslog.Priority, format string, args ...any) {
 }
 
 func requestFailure(profile relayProfile, network, path string, msg []byte, elapsed time.Duration, err error) error {
-	name, ok := question(msg)
-	if !ok {
-		name = "<invalid>"
-	}
-	return fmt.Errorf("profile %d %s qtype=%d domain=%q path=%s elapsed_ms=%d: %w",
-		profile.Port, network, qtype(msg), name, path, elapsed.Milliseconds(), err)
+	return fmt.Errorf("profile %d %s %s path=%s elapsed_ms=%d: %w",
+		profile.Port, network, inspectDNSQuestion(msg).String(), path, elapsed.Milliseconds(), err)
 }
 
 // Individual upstream errors are coalesced independently of fatal listener errors.

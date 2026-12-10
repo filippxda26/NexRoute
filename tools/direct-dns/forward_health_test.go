@@ -12,7 +12,7 @@ import (
 func TestRequestFailureIncludesDNSContext(t *testing.T) {
 	cause := io.ErrUnexpectedEOF
 	got := requestFailure(relayProfile{Port: 16100}, "udp", "core", query("example.test", 1), 5*time.Second, cause)
-	want := "profile 16100 udp qtype=1 domain=\"example.test\" path=core elapsed_ms=5000: unexpected EOF"
+	want := "profile 16100 udp qtype=1 domain=\"example.test\" qclass=1 question_status=standard reason=none dns_len=30 flags=0x0100 qr=0 opcode=0 rcode=0 qdcount=1 ancount=0 nscount=0 arcount=0 path=core elapsed_ms=5000: unexpected EOF"
 	if got.Error() != want || !errors.Is(got, cause) {
 		t.Fatalf("unexpected error: %v", got)
 	}
