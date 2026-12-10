@@ -96,7 +96,7 @@ func TestDNSDiagnosticHeaderAndUnknownType(t *testing.T) {
 
 func TestUnusualDNSQuestionsStayInCore(t *testing.T) {
 	for _, tc := range diagnosticPacketCases() {
-		if tc.status == "standard" {
+		if tc.status == "standard" || checkDNSWire(tc.msg).reason != "" {
 			continue
 		}
 		t.Run(tc.name, func(t *testing.T) {

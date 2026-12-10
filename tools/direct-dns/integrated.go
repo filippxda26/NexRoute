@@ -56,6 +56,8 @@ type policy struct {
 	rules []compiledRule
 	failures chan error
 	requestFailures chan error
+	malformedMu sync.Mutex
+	malformedLogAt map[string]time.Time
 	history dnsHistory
 	ipmatch *ipmatchClient
 	native *nativeBypass
@@ -639,6 +641,10 @@ func (p *policy) legacyDirectSection(name string) bool {
 // Dependencies permit genuine loopback DNS exchange tests without nft privileges.
 func (p *policy) forwardWith(profile relayProfile, network string, src netip.Addr, msg []byte,
 	resolve func(time.Duration)([]byte,error), fallback func()([]byte,error), check func(ipMatchRequest)ipMatchResult) (response []byte, err error) {
+	if issue := checkDNSWire(msg); issue.reason != "" {
+		p.reportMalformedDNS(profile, network, src, msg, issue)
+		return nil, errMalformedDNSPacket
+	}
 	started := time.Now()
 	path := "core"
 	defer func() {
