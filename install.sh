@@ -444,10 +444,37 @@ in_world() {
 	[ "$PM" = apk ] && grep -q -E "^$1([<>=~].*)?\$" /etc/apk/world 2>/dev/null
 }
 
-world_drop() { # remove the exact lines given from /etc/apk/world
+world_drop() { # remove package names from /etc/apk/world, including version-pinned entries
 	[ "$PM" = apk ] && [ -n "$*" ] || return 0
-	awk -v drop=" $* " 'index(drop, " " $0 " ") == 0' /etc/apk/world >"$WORK/world" &&
+	awk -v names="$*" '
+		BEGIN {
+			n = split(names, a, " ")
+			for (i = 1; i <= n; i++) {
+				name = a[i]
+				sub(/^!/, "", name)
+				sub(/[<>=~].*$/, "", name)
+				if (name != "") drop[name] = 1
+			}
+		}
+		{
+			name = $0
+			sub(/^!/, "", name)
+			sub(/[<>=~].*$/, "", name)
+			if (!(name in drop)) print
+		}' /etc/apk/world >"$WORK/world" &&
 		cat "$WORK/world" >/etc/apk/world
+}
+
+apk_world_save() { # save /etc/apk/world before a temporary migration change
+	[ "$PM" = apk ] || return 0
+	cp -p /etc/apk/world "$1" 2>>"$LOG" ||
+		fail 1 package_manager "$(t 'Cannot back up /etc/apk/world' 'Не удалось сохранить резервную копию /etc/apk/world')"
+}
+
+apk_world_restore() { # restore a saved world file after a simulation or failed transaction
+	[ "$PM" = apk ] && [ -f "$1" ] || return 0
+	cat "$1" > /etc/apk/world 2>>"$LOG" ||
+		fail 1 package_manager "$(t 'Cannot restore /etc/apk/world' 'Не удалось восстановить /etc/apk/world')"
 }
 
 dependents() { # the installed packages in $1 and every installed package that needs one of them
@@ -1303,6 +1330,15 @@ apk_constraints() { # what the world gets for apk to drop the packages that go
 	done
 }
 
+apk_world_targets() { # world entries to unpin while APK solves the replacement transaction
+	apk_constraints
+	[ -z "$FILE_CORE" ] || echo "$CORE_PACKAGE"
+	[ -z "$FILE_NEXROUTE" ] || echo nexroute
+	[ -z "$FILE_APP" ] || echo luci-app-nexroute
+	[ -z "$FILE_I18N" ] || echo luci-i18n-nexroute-ru
+	[ -z "$FILE_IP" ] || echo ip-tiny
+}
+
 packages_in_transaction() {
 	[ -z "$FILE_CORE" ] || [ "$CORE_REINSTALL" = 1 ] || echo "$CORE_PACKAGE"
 	[ -z "$FILE_NEXROUTE" ] || echo nexroute
@@ -1311,16 +1347,24 @@ packages_in_transaction() {
 }
 
 preflight() { # every package manager command apply runs, simulated
-	local out="$WORK/preflight" name hint=''
+	local out="$WORK/preflight" name hint='' status
 	[ "$LISTS_FAILED" = 0 ] || hint=$(network_hint)
 	set --
 	for name in "$FILE_CORE" "$FILE_NEXROUTE" "$FILE_APP" "$FILE_I18N" "$FILE_IP"; do [ -z "$name" ] || set -- "$@" "$name"; done
 	if [ "$PM" = apk ]; then
 		for name in $(apk_constraints); do set -- "$@" "$name"; done
+		# Drop the old package's pinned world entry only for the simulation. APK
+		# otherwise keeps the legacy core selected alongside the new package.
+		apk_world_save "$WORK/world.preflight"
+		world_drop $(apk_world_targets) ||
+			fail 1 package_manager "$(t 'Cannot prepare /etc/apk/world for the package check' 'Не удалось подготовить /etc/apk/world для проверки пакетов')"
 		# as the transaction runs once the dependencies are in
 		# shellcheck disable=SC2086
 		[ -n "$DEPS_MISSING" ] || set -- $APK_OFFLINE "$@"
-		capture "$out" apk add --simulate --allow-untrusted "$@" ||
+		capture "$out" apk add --simulate --allow-untrusted "$@"
+		status=$?
+		apk_world_restore "$WORK/world.preflight"
+		[ "$status" = 0 ] ||
 			fail 1 check "$(t 'apk refuses to install the packages: %s' 'apk отказывается устанавливать пакеты: %s' "$(pm_errors "$out")")" "$hint"
 		return 0
 	fi
@@ -1528,11 +1572,31 @@ transaction() {
 	for name in "$FILE_CORE" "$FILE_NEXROUTE" "$FILE_APP" "$FILE_I18N" "$FILE_IP"; do [ -z "$name" ] || set -- "$@" "$name"; done
 	if [ "$PM" = apk ]; then
 		for name in $(apk_constraints); do set -- "$@" "$name"; done
+		# Remove old hashed world pins before APK solves the package-name migration.
+		# Keep a copy so a failed transaction that leaves the old core installed can roll back.
+		apk_world_save "$WORK/world.transaction"
+		world_drop $(apk_world_targets) ||
+			fail 3 package_manager "$(t 'Cannot prepare /etc/apk/world for package installation' 'Не удалось подготовить /etc/apk/world для установки пакетов')"
 		# the dependencies are in: the feed indexes would take RAM and the network while NexRoute is down
 		# shellcheck disable=SC2086
 		perform "$out" detached apk add --allow-untrusted $APK_OFFLINE "$@" || status=$?
-		# shellcheck disable=SC2046
-		world_drop $(apk_constraints)
+		if [ "$status" = 0 ]; then
+			# Remove temporary negative constraints written by apk; keep the new package pins.
+			# shellcheck disable=SC2046
+			world_drop $(apk_constraints)
+		else
+			refresh_db
+			if [ -n "$(pkg_version "$CORE_LEGACY_PACKAGE")" ] &&
+				[ -z "$(pkg_version "$CORE_PACKAGE")" ] &&
+				[ "$(pkg_version nexroute)" = "$NEXROUTE_OLD" ]; then
+				# The old core and old backend are both intact: restore their original world pins.
+				apk_world_restore "$WORK/world.transaction"
+			else
+				# Do not restore pins to packages APK has already replaced or removed.
+				# shellcheck disable=SC2046
+				world_drop $(apk_constraints)
+			fi
+		fi
 	else
 		cp /usr/lib/opkg/status "$WORK/opkg-status" 2>/dev/null
 		if [ -n "$REMOVE_PKGS" ]; then
