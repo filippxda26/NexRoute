@@ -6,6 +6,7 @@ on:
       - 'nexroute/files/**'
       - 'nexroute/Makefile'
       - 'build.sh'
+      - 'install.sh'
       - 'tests/**'
       - 'tools/direct-dns/**'
       - 'nexroute-direct-dns-ipmatch/**'
@@ -20,6 +21,7 @@ on:
       - 'nexroute/files/**'
       - 'nexroute/Makefile'
       - 'build.sh'
+      - 'install.sh'
       - 'tests/**'
       - 'tools/direct-dns/**'
       - 'nexroute-direct-dns-ipmatch/**'
@@ -65,6 +67,10 @@ jobs:
       - name: Run tests
         shell: bash
         run: tests/run.sh
+
+      - name: Test installer package migration
+        shell: bash
+        run: tests/installer-i18n.sh
 
       - name: Set up Go for native DNS tests
         uses: actions/setup-go@v5
