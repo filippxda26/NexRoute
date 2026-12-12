@@ -67,6 +67,32 @@ describe('the diagnostic report', () => {
     expect(checksText([traffic])).toContain('FakeIP (IPv6): Works — 2001:2::7');
   });
 
+  it('uses the installed core package name in the system line', () => {
+    const text = reportText(
+      {
+        generatedAt: new Date(2026, 11, 12, 10, 0),
+        systemInfo: {
+          nexroute_version: '2.2.1',
+          sing_box_version: '1.14.4-r2',
+          sing_box_variant: 'full',
+          sing_box_name: 'sing-box-NexRoute',
+          openwrt_version: 'OpenWrt 25.12.5',
+          device_model: 'QEMU Standard PC',
+        } as StoreType['diagnosticsSystemInfo'],
+        luciVersion: '2.2.1',
+      },
+      {
+        checks: '',
+        log: '',
+        nexroute_config: '',
+        nftables: '',
+        ip_rules: '',
+      },
+    );
+
+    expect(text).toContain('NexRoute 2.2.1 · sing-box-NexRoute 1.14.4-r2 (full)');
+  });
+
   it('puts the system first and every attachment under a heading of its own', () => {
     const text = reportText(
       {

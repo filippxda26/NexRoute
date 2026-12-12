@@ -72,6 +72,12 @@ describe('what a removal names', () => {
     ]);
   });
 
+  it('uses the package name reported by the backend', () => {
+    expect(
+      removedPackages(info({ sing_box_name: 'sing-box-NexRoute' })),
+    ).toEqual(['NexRoute 2.0.0', 'sing-box-NexRoute 1.14.4-r1 (base)']);
+  });
+
   it('leaves out a core that is not there and versions not known', () => {
     expect(
       removedPackages(info({ sing_box_version: 'not installed' })),

@@ -3,14 +3,14 @@ import type { StoreType } from '../../services/store.service';
 
 type SystemInfo = Pick<
   StoreType['diagnosticsSystemInfo'],
-  'loaded' | 'nexroute_version' | 'sing_box_version' | 'sing_box_variant'
+  'loaded' | 'nexroute_version' | 'sing_box_version' | 'sing_box_variant' | 'sing_box_name'
 >;
 
 // What a removal takes, named as install.sh names it; the backend reports a missing core as
 // "not installed" and one it could not ask as "unknown".
 export function removedPackages(info: SystemInfo): string[] {
   if (!info.loaded) {
-    return ['NexRoute', 'sing-box-forkop'];
+    return ['NexRoute', info.sing_box_name || 'sing-box-forkop'];
   }
   const packages = [
     info.nexroute_version ? `NexRoute ${info.nexroute_version}` : 'NexRoute',
@@ -19,7 +19,7 @@ export function removedPackages(info: SystemInfo): string[] {
   if (version === 'not installed') {
     return packages;
   }
-  let core = 'sing-box-forkop';
+  let core = info.sing_box_name || 'sing-box-forkop';
   if (version && version !== 'unknown') {
     core += ` ${version}`;
   }

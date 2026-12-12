@@ -58,7 +58,7 @@ export function reportText(
     versions.push(`LuCI ${input.luciVersion}`);
   }
   versions.push(
-    `sing-box-forkop ${systemInfo.sing_box_version}` +
+    `${systemInfo.sing_box_name || 'sing-box-forkop'} ${systemInfo.sing_box_version}` +
       (systemInfo.sing_box_variant ? ` (${systemInfo.sing_box_variant})` : ''),
   );
 
