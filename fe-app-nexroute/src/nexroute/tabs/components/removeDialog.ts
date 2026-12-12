@@ -3,7 +3,11 @@ import type { StoreType } from '../../services/store.service';
 
 type SystemInfo = Pick<
   StoreType['diagnosticsSystemInfo'],
-  'loaded' | 'nexroute_version' | 'sing_box_version' | 'sing_box_variant' | 'sing_box_name'
+  | 'loaded'
+  | 'nexroute_version'
+  | 'sing_box_version'
+  | 'sing_box_variant'
+  | 'sing_box_name'
 >;
 
 // What a removal takes, named as install.sh names it; the backend reports a missing core as

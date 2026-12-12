@@ -90,7 +90,9 @@ describe('the diagnostic report', () => {
       },
     );
 
-    expect(text).toContain('NexRoute 2.2.1 · sing-box-NexRoute 1.14.4-r2 (full)');
+    expect(text).toContain(
+      'NexRoute 2.2.1 · sing-box-NexRoute 1.14.4-r2 (full)',
+    );
   });
 
   it('puts the system first and every attachment under a heading of its own', () => {
