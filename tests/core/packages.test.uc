@@ -52,7 +52,7 @@ t.test("an apk version comes from the installed list, whatever the description s
     stub.restore();
 });
 
-t.test("the sing-box-forkop version is the one the core records, and only a well-formed one", () => {
+t.test("the legacy sing-box-forkop version is still readable during migration", () => {
     let installed = [ [ "apk list --installed sing-box-forkop", { stdout: "<sing-box> sing-box-forkop-1.13.14.2.5.3.1-r0 aarch64 {local} [installed]\n" } ] ];
     apk(installed);
     for (let recorded in [ "1.13.14-extended-2.5.3-f1", "1.13.14-extended-2.5.2-nexroute.14" ]) {
@@ -69,6 +69,13 @@ t.test("the sing-box-forkop version is the one the core records, and only a well
     t.eq(packages.sing_box_version(), "1.14.1-rc1-extended-2.7.2-f122", "the release spelling");
     fs.writefile(packages.paths.sing_box_version, "garbage\n");
     t.eq(packages.sing_box_version(), "");
+});
+
+t.test("the new sing-box-NexRoute package name uses the core's recorded version", () => {
+    apk([ [ "apk list --installed sing-box-NexRoute", { stdout: "<sing-box> sing-box-NexRoute-1.14.4-r2 x86_64 {local} [installed]\n" } ] ]);
+    fs.writefile(packages.paths.sing_box_version, "1.14.4-r2\n");
+    t.eq(packages.version("sing-box-NexRoute"), "1.14.4-r2");
+    stub.restore();
 });
 
 t.test("a core release records X.Y.Z-rN and a build between releases X.Y.Z-rN+K", () => {

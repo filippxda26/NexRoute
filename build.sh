@@ -66,8 +66,8 @@ fi
 # NexRoute runs only on its own core. A 1.0.x updater installs luci-app-nexroute and nexroute by
 # file and never the core: this dependency makes that fail before anything changes.
 # APK says ip: apk refuses ip-tiny beside ip-full, yet takes it for ip; opkg takes ip-full for ip
-BACKEND_DEPENDS_IPK="libc, ca-bundle, ucode, ucode-mod-fs, ucode-mod-resolv, ucode-mod-socket, ucode-mod-ubus, ucode-mod-uloop, ucode-mod-uci, uclient-fetch, kmod-nft-tproxy, nftables, kmod-nft-nat, ip-tiny, sing-box-forkop (>= ${SB_REQUIRED_VERSION})"
-BACKEND_DEPENDS_APK="!forkop !luci-app-forkop !luci-i18n-forkop-ru ca-bundle ip kmod-nft-nat kmod-nft-tproxy libc nftables uclient-fetch ucode ucode-mod-fs ucode-mod-resolv ucode-mod-socket ucode-mod-ubus ucode-mod-uci ucode-mod-uloop sing-box-forkop>=${SB_REQUIRED_VERSION}"
+BACKEND_DEPENDS_IPK="libc, ca-bundle, ucode, ucode-mod-fs, ucode-mod-resolv, ucode-mod-socket, ucode-mod-ubus, ucode-mod-uloop, ucode-mod-uci, uclient-fetch, kmod-nft-tproxy, nftables, kmod-nft-nat, ip-tiny, sing-box-NexRoute (>= ${SB_REQUIRED_VERSION})"
+BACKEND_DEPENDS_APK="!forkop !luci-app-forkop !luci-i18n-forkop-ru ca-bundle ip kmod-nft-nat kmod-nft-tproxy libc nftables uclient-fetch ucode ucode-mod-fs ucode-mod-resolv ucode-mod-socket ucode-mod-ubus ucode-mod-uci ucode-mod-uloop sing-box-NexRoute>=${SB_REQUIRED_VERSION}"
 # The app calls the backend's ubus object, so it needs a backend at least as new;
 # the feed Makefile's DEPENDS cannot express a version.
 APP_DEPENDS_IPK="libc, luci-base, nexroute (>= ${RELEASE_VERSION})"
@@ -637,7 +637,7 @@ verify_ipk_metadata() {
   grep -q "^Version: ${expected_version}$" "$tmp_dir/control"
   case "$expected_package" in
     nexroute)
-      grep -q "^Depends: .*sing-box-forkop (>= ${SB_REQUIRED_VERSION})" "$tmp_dir/control"
+      grep -q "^Depends: .*sing-box-NexRoute (>= ${SB_REQUIRED_VERSION})" "$tmp_dir/control"
       ;;
     luci-app-nexroute) grep -q "^Depends: .*nexroute (>= ${expected_version})" "$tmp_dir/control" ;;
     luci-i18n-nexroute-ru) grep -q "^Depends: .*luci-app-nexroute (>= ${expected_version})" "$tmp_dir/control" ;;
@@ -658,7 +658,7 @@ verify_apk_metadata() {
   grep -q "^  version: ${expected_version}$" "$dump_file"
   case "$expected_package" in
     nexroute)
-      grep -q "^[[:space:]]*- sing-box-forkop>=${SB_REQUIRED_VERSION}$" "$dump_file"
+      grep -q "^[[:space:]]*- sing-box-NexRoute>=${SB_REQUIRED_VERSION}$" "$dump_file"
       ;;
     luci-app-nexroute) grep -q "^[[:space:]]*- nexroute>=${expected_version}$" "$dump_file" ;;
     luci-i18n-nexroute-ru) grep -q "^[[:space:]]*- luci-app-nexroute>=${expected_version}$" "$dump_file" ;;
@@ -848,7 +848,7 @@ write_release_files() {
   "version": "${RELEASE_VERSION}",
   "tag": "${RELEASE_VERSION}",
   "page": "${PROJECT_URL}/releases/tag/${RELEASE_VERSION}",
-  "requires": { "sing-box-forkop": "${SB_REQUIRED_VERSION}" },
+  "requires": { "sing-box-NexRoute": "${SB_REQUIRED_VERSION}" },
   "min_config_version": "${MIN_CONFIG_VERSION}"${install_command}
 }
 EOF

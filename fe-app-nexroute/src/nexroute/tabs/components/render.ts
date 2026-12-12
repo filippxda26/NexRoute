@@ -26,7 +26,7 @@ export function render() {
           [
             E('b', {}, _('Installed versions')),
             versionRow('NexRoute', 'components-nexroute-version'),
-            versionRow('sing-box-forkop', 'components-core-version'),
+            versionRow('sing-box-NexRoute', 'components-core-version'),
           ],
         ),
         E('div', {

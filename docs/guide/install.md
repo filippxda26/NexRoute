@@ -53,4 +53,4 @@ sh <(wget -O - https://raw.githubusercontent.com/filippxda26/NexRoute/main/insta
 sh <(wget -O - https://raw.githubusercontent.com/filippxda26/NexRoute/main/install.sh) --uninstall
 ```
 
-Команда удаляет `nexroute`, `luci-app-nexroute`, `luci-i18n-nexroute-ru`, ядро `sing-box-forkop` и зависимости, которые больше ничему не нужны, а вместе с ними кеш ядра и скачанный дашборд YACD.
+Команда удаляет `nexroute`, `luci-app-nexroute`, `luci-i18n-nexroute-ru`, ядро `sing-box-NexRoute` и зависимости, которые больше ничему не нужны, а вместе с ними кеш ядра и скачанный дашборд YACD.

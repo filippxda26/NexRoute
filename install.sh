@@ -1,7 +1,7 @@
 #!/bin/sh
 # shellcheck shell=dash
 #
-# Installs, updates and removes NexRoute and its core, sing-box-forkop, on OpenWrt 24.10 and newer.
+# Installs, updates and removes NexRoute and its core, sing-box-NexRoute, on OpenWrt 24.10 and newer.
 # Its options and exit codes are the interface NexRoute's page runs it through, so they change only
 # in ways an older page understands.
 #
@@ -20,23 +20,25 @@
 #
 # Every release carries release.json beside its packages, install.sh and SHA256SUMS:
 #   {"schema":1,"name":"nexroute","version":"2.0.0","tag":"2.0.0","page":URL,
-#    "requires":{"sing-box-forkop":"1.14.4-r1"},"min_config_version":"1.0.2"}
-# The core's says "name":"sing-box-forkop" and requires the oldest NexRoute it works with. An
+#    "requires":{"sing-box-NexRoute":"1.14.4-r2"},"min_config_version":"1.0.2"}
+# The core's says "name":"sing-box-NexRoute" and requires the oldest NexRoute it works with. An
 # "install_command" field says the release installs only with that command, not from the page.
 
 set -u
 
 NEXROUTE_REPO=filippxda26/NexRoute
 CORE_REPO=filippxda26/sing-box-NexRoute
+CORE_PACKAGE=sing-box-NexRoute
+CORE_LEGACY_PACKAGE=sing-box-forkop
 # github.com answers a release link with a header line longer than uclient-fetch reads
 API_URL=https://api.github.com
 MIRROR=${NEXROUTE_DOWNLOAD_URL:-}
 LOG=/tmp/nexroute-install.log
 LOCK_DIR=/var/lock/nexroute-install.lock
-OUR_PACKAGES="nexroute luci-app-nexroute luci-i18n-nexroute-ru sing-box-forkop"
+OUR_PACKAGES="nexroute luci-app-nexroute luci-i18n-nexroute-ru $CORE_PACKAGE $CORE_LEGACY_PACKAGE"
 # The other packages known to install /usr/bin/sing-box; any other package that owns it counts too.
 FOREIGN_CORES="sing-box sing-box-tiny sing-box-extended podkop-engine podkop-engine-full sing-box-lx sing-box-x rust-x steer-box-connector"
-# What sing-box-forkop provides: a package that needs it stays when a foreign core goes.
+# What sing-box-NexRoute provides: a package that needs it stays when a foreign core goes.
 CORE_PROVIDES=sing-box
 # What a core outside the package managers leaves: NexRoute 1.0.x's binary builds and the installer
 # of EikeiDev/OpenWRT-sing-box-extended, whose wrapper runs the core from /usr/libexec.
@@ -56,7 +58,7 @@ MODE=install VARIANT='' ASK_VARIANT=0 PURGE=0 QUIET=0 LANG_OPT='' BAD_ARG=''
 RU=0 INTERACTIVE=0 ASKED=0 PROMPTING=0 ANSWER='' C_STEP='' C_OK='' C_WARN='' C_ERR='' C_BOLD='' C_OFF=''
 WORK='' LOCKED=0
 PM='' PM_DB='' EXT='' ARCH='' RELEASE='' FLASH_MOUNT=/ FLASH_FS=''
-NEXROUTE_OLD='' APP_OLD='' I18N_OLD='' CORE_OLD='' CORE_OLD_VARIANT='' CORE_OLD_REPOSITORY='' CONFIG_VERSION='' FORK_URL=''
+NEXROUTE_OLD='' APP_OLD='' I18N_OLD='' CORE_OLD='' CORE_OLD_PACKAGE='' CORE_NEW_OLD='' CORE_LEGACY_OLD='' CORE_OLD_VARIANT='' CORE_OLD_REPOSITORY='' CONFIG_VERSION='' FORK_URL=''
 NEXROUTE_ENABLED=0 NEXROUTE_RUNNING=0 STARTED=0
 FOREIGN_PKGS='' FOREIGN_WORLD='' FOREIGN_FILES='' LEFTOVERS=''
 F_VERSION='' F_TAG='' F_CORE_MIN='' C_VERSION='' C_TAG='' C_NEXROUTE_MIN=''
@@ -225,9 +227,9 @@ choose_variant() { # choose_variant [KEEP]: CORE_VARIANT from a menu at the term
 	question_block
 	{
 		if [ -z "$CORE_OLD" ]; then
-			printf '%s\n\n' "$(t 'NexRoute runs on its own core, sing-box-forkop' 'NexRoute работает на собственном ядре sing-box-forkop')"
+			printf '%s\n\n' "$(t 'NexRoute runs on its own core, sing-box-NexRoute' 'NexRoute работает на собственном ядре sing-box-NexRoute')"
 		elif [ "$CORE_VARIANT" != custom ]; then
-			printf '%s\n\n' "$(t 'Installed: sing-box-forkop %s (%s)' 'Установлен sing-box-forkop %s (%s)' "$CORE_OLD" "$CORE_VARIANT")"
+			printf '%s\n\n' "$(t 'Installed: sing-box-NexRoute %s (%s)' 'Установлен sing-box-NexRoute %s (%s)' "$CORE_OLD" "$CORE_VARIANT")"
 		fi
 		[ -z "${1:-}" ] || menu_card 0 custom "$(t 'keep the custom build %s' 'оставить кастомную сборку %s' "$1")"
 		menu_card 1 tiny "$(t minimal минимальная)" '' "$TINY_HAS"
@@ -235,7 +237,7 @@ choose_variant() { # choose_variant [KEEP]: CORE_VARIANT from a menu at the term
 		menu_card 3 full "$(t maximal максимальная)" '' "+ $(full_adds)"
 	} >/dev/tty
 	while :; do
-		prompt "$(t 'Which build of sing-box-forkop to install?' 'Какую сборку sing-box-forkop установить?')" "$default"
+		prompt "$(t 'Which build of sing-box-NexRoute to install?' 'Какую сборку sing-box-NexRoute установить?')" "$default"
 		case "${ANSWER:-$default}" in
 		0 | custom) [ "$default" = 0 ] && break ;;
 		1 | tiny) CORE_VARIANT=tiny && break ;;
@@ -419,8 +421,8 @@ pkg_depends() { # the dependencies of installed package $1
 	awk -F '\t' -v p="$1" '$1 == p { print $3; exit }' "$WORK/db"
 }
 
-core_requirement() { # the sing-box-forkop version a Depends field asks for: opkg "(>= V)", apk ">=V"
-	printf '%s\n' "$1" | sed -n 's/.*sing-box-forkop *(* *>= *\([^), ]*\).*/\1/p'
+core_requirement() { # the sing-box-NexRoute version a Depends field asks for: opkg "(>= V)", apk ">=V"
+	printf '%s\n' "$1" | sed -n 's/.*sing-box-NexRoute *(* *>= *\([^), ]*\).*/\1/p; s/.*sing-box-NexRoute>=\([^), ]*\).*/\1/p'
 }
 
 provided() { # an installed package is or provides $1
@@ -703,7 +705,7 @@ package_arch() { # what packages are built for: apk --print-arch names its own b
 	fi
 }
 
-unbuilt_reason() { # why no sing-box-forkop exists for architecture $1
+unbuilt_reason() { # why no sing-box-NexRoute exists for architecture $1
 	case "$1" in
 	arm_fa526) t 'ARMv4 is too old' 'ARMv4 слишком старый' ;;
 	armeb_xscale) t 'big-endian ARM is not supported' 'ARM с обратным порядком байт не поддерживается' ;;
@@ -824,7 +826,15 @@ read_state() {
 	[ -n "$NEXROUTE_OLD" ] && [ "$FORK_URL" != "https://github.com/$NEXROUTE_REPO" ] || FORK_URL=''
 	APP_OLD=$(pkg_version luci-app-nexroute)
 	I18N_OLD=$(pkg_version luci-i18n-nexroute-ru)
-	CORE_OLD=$(pkg_version sing-box-forkop)
+	CORE_NEW_OLD=$(pkg_version "$CORE_PACKAGE")
+	CORE_LEGACY_OLD=$(pkg_version "$CORE_LEGACY_PACKAGE")
+	if [ -n "$CORE_NEW_OLD" ]; then
+		CORE_OLD=$CORE_NEW_OLD
+		CORE_OLD_PACKAGE=$CORE_PACKAGE
+	elif [ -n "$CORE_LEGACY_OLD" ]; then
+		CORE_OLD=$CORE_LEGACY_OLD
+		CORE_OLD_PACKAGE=$CORE_LEGACY_PACKAGE
+	fi
 	if [ -n "$CORE_OLD" ]; then
 		CORE_OLD_VARIANT=$(cat /usr/share/sing-box-forkop/variant 2>/dev/null)
 		CORE_OLD_REPOSITORY=$(cat /usr/share/sing-box-forkop/repository 2>/dev/null)
@@ -842,7 +852,7 @@ read_state() {
 	done
 	for file in $FOREIGN_CORE_FILES; do
 		[ -e "$file" ] || continue
-		# sing-box-forkop installs these itself, and an opkg run that ran out of space cuts its file list
+		# sing-box-NexRoute installs these itself, and an opkg run that ran out of space cuts its file list
 		[ -z "$CORE_OLD" ] || case "$file" in /usr/bin/sing-box | /etc/init.d/sing-box) continue ;; esac
 		owner=$(file_owner "$file")
 		[ -n "$owner" ] || FOREIGN_FILES="$FOREIGN_FILES $file"
@@ -854,24 +864,27 @@ read_state() {
 	if [ -n "$owner" ] && ! contains "$owner" "$OUR_PACKAGES $FOREIGN_PKGS"; then
 		FOREIGN_PKGS="$FOREIGN_PKGS $owner"
 	fi
-	log "installed: nexroute ${NEXROUTE_OLD:-none}${FORK_URL:+ from $FORK_URL}, sing-box-forkop ${CORE_OLD:-none} ${CORE_OLD_VARIANT}," \
+	log "installed: nexroute ${NEXROUTE_OLD:-none}${FORK_URL:+ from $FORK_URL}, sing-box-NexRoute ${CORE_OLD:-none} ${CORE_OLD_VARIANT} (legacy package ${CORE_LEGACY_OLD:-none})," \
 		"other cores:${FOREIGN_PKGS:- none}, files of no package:${FOREIGN_FILES:- none}, config ${CONFIG_VERSION:-none}"
 }
 
 # --- the releases ---------------------------------------------------------------------------
 
 read_manifest() { # read_manifest FILE NAME: prints version, tag and requirement, one per line
-	local name schema
+	local name schema requirement
 	name=$(jsonfilter -i "$1" -e '@.name' 2>/dev/null)
 	schema=$(jsonfilter -i "$1" -e '@.schema' 2>/dev/null)
 	[ "$name" = "$2" ] && [ "$schema" = 1 ] || return 1
 	jsonfilter -i "$1" -e '@.version' 2>/dev/null || return 1
 	jsonfilter -i "$1" -e '@.tag' 2>/dev/null || echo
 	if [ "$2" = nexroute ]; then
-		jsonfilter -i "$1" -e '@.requires["sing-box-forkop"]' 2>/dev/null || echo
+		requirement=$(jsonfilter -i "$1" -e '@.requires["sing-box-NexRoute"]' 2>/dev/null || true)
+		[ -n "$requirement" ] || requirement=$(jsonfilter -i "$1" -e '@.requires["sing-box-forkop"]' 2>/dev/null || true)
 	else
-		jsonfilter -i "$1" -e '@.requires.forkop' 2>/dev/null || echo
+		requirement=$(jsonfilter -i "$1" -e '@.requires.nexroute' 2>/dev/null || true)
+		[ -n "$requirement" ] || requirement=$(jsonfilter -i "$1" -e '@.requires.forkop' 2>/dev/null || true)
 	fi
+	printf '%s\n' "$requirement"
 }
 
 fetch_or_fail() { # fetch_or_fail URL FILE NAME RELEASE: a file of a release, or the reason it is not there
@@ -887,7 +900,7 @@ fetch_or_fail() { # fetch_or_fail URL FILE NAME RELEASE: a file of a release, or
 
 fetch_release() { # fetch_release nexroute|core: the latest release's manifest, and from the API its files
 	local repo=$NEXROUTE_REPO name=NexRoute package=nexroute manifest="$WORK/$1.json" url status=0
-	[ "$1" = nexroute ] || repo=$CORE_REPO name=sing-box-NexRoute package=sing-box-forkop
+	[ "$1" = nexroute ] || repo=$CORE_REPO name=sing-box-NexRoute package=$CORE_PACKAGE
 	if [ -z "$MIRROR" ]; then
 		download "$API_URL/repos/$repo/releases/latest" "$WORK/$1.release"
 		status=$?
@@ -977,12 +990,12 @@ decide_core() { # the build, the core release and whether the core is installed
 	fi
 	if [ "$CORE_VARIANT" = custom ]; then
 		if [ -n "$F_CORE_MIN" ] && older "$CORE_OLD" "$F_CORE_MIN"; then
-			text=$(t 'The custom build of sing-box-forkop %s is too old: nexroute %s needs %s or newer' 'Кастомная сборка sing-box-forkop %s слишком старая: nexroute %s требует %s или новее' "$CORE_OLD" "$RESULT_NEXROUTE" "$F_CORE_MIN")
+			text=$(t 'The custom build of sing-box-NexRoute %s is too old: nexroute %s needs %s or newer' 'Кастомная сборка sing-box-NexRoute %s слишком старая: nexroute %s требует %s или новее' "$CORE_OLD" "$RESULT_NEXROUTE" "$F_CORE_MIN")
 			may_ask || fail 1 incompatible "$text" "$(t 'Install an official build: --variant base, full or tiny' 'Поставьте официальную сборку: --variant base, full или tiny')"
 			warn custom_outdated "$text"
 			choose_variant
 		elif older "$CORE_OLD" "$C_VERSION"; then
-			warn custom_outdated "$(t 'The custom build of sing-box-forkop %s is outdated: %s is available' 'Кастомная сборка sing-box-forkop %s устарела: доступна %s' "$CORE_OLD" "$C_VERSION")"
+			warn custom_outdated "$(t 'The custom build of sing-box-NexRoute %s is outdated: %s is available' 'Кастомная сборка sing-box-NexRoute %s устарела: доступна %s' "$CORE_OLD" "$C_VERSION")"
 			! may_ask || choose_variant "$CORE_OLD"
 		elif [ "$ASK_VARIANT" = 1 ]; then
 			choose_variant "$CORE_OLD"
@@ -997,12 +1010,14 @@ decide_core() { # the build, the core release and whether the core is installed
 		CORE_ACTION=install
 	else
 		order=$(vercmp "$CORE_OLD" "$C_VERSION")
-		if [ "$order" = 1 ]; then
-			info "$(t 'sing-box-forkop %s is newer than the latest release %s and stays' 'sing-box-forkop %s новее последнего релиза %s и остаётся' "$CORE_OLD" "$C_VERSION")"
+		if [ "$order" = 1 ] && [ "$CORE_OLD_PACKAGE" = "$CORE_PACKAGE" ]; then
+			info "$(t 'sing-box-NexRoute %s is newer than the latest release %s and stays' 'sing-box-NexRoute %s новее последнего релиза %s и остаётся' "$CORE_OLD" "$C_VERSION")"
 			RESULT_CORE=$CORE_OLD RESULT_VARIANT=$CORE_OLD_VARIANT
-		elif [ "$order" != 0 ] || [ "$CORE_VARIANT" != "$CORE_OLD_VARIANT" ] || [ "$CORE_OLD_REPOSITORY" != "$CORE_REPO" ]; then
+		elif [ "$order" = 1 ]; then
+			fail 1 incompatible "$(t 'The installed legacy sing-box-forkop %s is newer than the latest sing-box-NexRoute release %s' 'Установленный старый пакет sing-box-forkop %s новее последнего релиза sing-box-NexRoute %s' "$CORE_OLD" "$C_VERSION")"
+		elif [ "$order" != 0 ] || [ "$CORE_VARIANT" != "$CORE_OLD_VARIANT" ] || [ "$CORE_OLD_REPOSITORY" != "$CORE_REPO" ] || [ "$CORE_OLD_PACKAGE" != "$CORE_PACKAGE" ]; then
 			CORE_ACTION=install
-			[ "$order" != 0 ] || CORE_REINSTALL=1
+			[ "$order" != 0 ] || [ "$CORE_OLD_PACKAGE" != "$CORE_PACKAGE" ] || CORE_REINSTALL=1
 		fi
 	fi
 	check_compatible
@@ -1011,32 +1026,32 @@ decide_core() { # the build, the core release and whether the core is installed
 check_compatible() { # the NexRoute and the core that will run work together
 	# what a core needs of NexRoute only its release says
 	if [ "$RESULT_CORE" = "$C_VERSION" ] && [ -n "$C_NEXROUTE_MIN" ] && older "$RESULT_NEXROUTE" "$C_NEXROUTE_MIN"; then
-		fail 1 incompatible "$(t 'sing-box-forkop %s needs nexroute %s or newer, and nexroute %s would run' 'sing-box-forkop %s требует nexroute %s или новее, а будет nexroute %s' "$C_VERSION" "$C_NEXROUTE_MIN" "$RESULT_NEXROUTE")"
+		fail 1 incompatible "$(t 'sing-box-NexRoute %s needs nexroute %s or newer, and nexroute %s would run' 'sing-box-NexRoute %s требует nexroute %s или новее, а будет nexroute %s' "$C_VERSION" "$C_NEXROUTE_MIN" "$RESULT_NEXROUTE")"
 	fi
 	if [ -n "$F_CORE_MIN" ] && older "$RESULT_CORE" "$F_CORE_MIN"; then
-		fail 1 incompatible "$(t 'nexroute %s needs sing-box-forkop %s or newer, and the latest is %s' 'nexroute %s требует sing-box-forkop %s или новее, а последний релиз — %s' "$RESULT_NEXROUTE" "$F_CORE_MIN" "$C_VERSION")" \
+		fail 1 incompatible "$(t 'nexroute %s needs sing-box-NexRoute %s or newer, and the latest is %s' 'nexroute %s требует sing-box-NexRoute %s или новее, а последний релиз — %s' "$RESULT_NEXROUTE" "$F_CORE_MIN" "$C_VERSION")" \
 			"$(t 'That release is not out yet: run the installer later' 'Этот релиз ещё не вышел, запустите установщик позже')"
 	fi
 }
 
 stop_if_current() { # nothing to install: the installed versions, and the run ends
-	[ "$NEED_NEXROUTE$NEED_APP$NEED_I18N" = 000 ] && [ "$CORE_ACTION" = none ] || return 0
-	info "$(t 'Up to date: nexroute %s, sing-box-forkop %s (%s)' 'Обновлений нет: nexroute %s, sing-box-forkop %s (%s)' "$RESULT_NEXROUTE" "$RESULT_CORE" "$RESULT_VARIANT")"
+	[ "$NEED_NEXROUTE$NEED_APP$NEED_I18N" = 000 ] && [ "$CORE_ACTION" = none ] && [ -z "$CORE_LEGACY_OLD" ] || return 0
+	info "$(t 'Up to date: nexroute %s, sing-box-NexRoute %s (%s)' 'Обновлений нет: nexroute %s, sing-box-NexRoute %s (%s)' "$RESULT_NEXROUTE" "$RESULT_CORE" "$RESULT_VARIANT")"
 	finish 0
 }
 
 # --- getting the packages -------------------------------------------------------------------
 
 core_file() { # core_file VARIANT
-	printf 'sing-box-forkop_%s_%s_%s.%s' "$C_VERSION" "$1" "$ARCH" "$EXT"
+	printf '%s_%s_%s_%s.%s' "$CORE_PACKAGE" "$C_VERSION" "$1" "$ARCH" "$EXT"
 }
 
 get_package() { # get_package nexroute|core FILE: GOT is FILE of that release, checked against its SHA256SUMS
 	local sums="$WORK/$1.sums" file="$WORK/$2" url name="NexRoute $F_VERSION"
-	[ "$1" = nexroute ] || name="sing-box-forkop $C_VERSION"
+	[ "$1" = nexroute ] || name="sing-box-NexRoute $C_VERSION"
 	[ -s "$sums" ] || fetch_or_fail "$(asset_url "$1" SHA256SUMS)" "$sums" SHA256SUMS "$name"
 	if [ -z "$(checksum_of "$2" "$sums")" ]; then
-		[ "$1" = nexroute ] || fail 1 release "$(t 'Release sing-box-forkop %s has no %s build for %s' 'В релизе sing-box-forkop %s нет сборки %s для %s' "$C_VERSION" "$CORE_VARIANT" "$ARCH")"
+		[ "$1" = nexroute ] || fail 1 release "$(t 'Release sing-box-NexRoute %s has no %s build for %s' 'В релизе sing-box-NexRoute %s нет сборки %s для %s' "$C_VERSION" "$CORE_VARIANT" "$ARCH")"
 		fail 1 release "$(t 'Release %s has no %s' 'В релизе %s нет %s' "$name" "$2")"
 	fi
 	url=$(asset_url "$1" "$2")
@@ -1180,12 +1195,15 @@ plan_removals() {
 	done
 	DEPS_MISSING=${DEPS_MISSING# }
 	REMOVE_PKGS=${LEGACY_PKGS# }
-	[ "$CORE_ACTION" = install ] || [ -n "$FOREIGN_PKGS$FOREIGN_FILES" ] || return 0
+	[ "$CORE_ACTION" = install ] || [ -n "$FOREIGN_PKGS$FOREIGN_FILES" ] || [ -n "$CORE_LEGACY_OLD" ] || return 0
 	REMOVE_PKGS=$(dependents "$FOREIGN_PKGS $LEGACY_PKGS")
 	REMOVE_PKGS=${REMOVE_PKGS% }
 	REMOVE_FILES=${FOREIGN_FILES# }
 	# a core whose package stays owns these files and goes on running
 	[ "$CORE_ACTION" = install ] || [ -z "$CORE_OLD" ] || REMOVE_FILES=''
+	if [ -n "$CORE_LEGACY_OLD" ]; then
+		contains "$CORE_LEGACY_PACKAGE" "$REMOVE_PKGS" || REMOVE_PKGS="${REMOVE_PKGS:+$REMOVE_PKGS }$CORE_LEGACY_PACKAGE"
+	fi
 }
 
 compression() { # percent of its size a package takes on the flash
@@ -1208,7 +1226,7 @@ check_space() { # whether the packages and their dependencies fit the flash; may
 		core_credit=$(($(upper_kb /usr/bin/sing-box) * percent / 100))
 		# apk writes the new file beside the old one; opkg deletes first, and so does apk for a
 		# package it removes rather than upgrades
-		if [ "$PM" = opkg ] || [ -z "$CORE_OLD" ]; then
+		if [ "$PM" = opkg ] || [ -z "$CORE_OLD" ] || contains "$CORE_LEGACY_PACKAGE" "$REMOVE_PKGS"; then
 			credit=$((credit + core_credit))
 			core_credit=0
 		fi
@@ -1279,14 +1297,14 @@ update_lists() { # feed indexes, when a dependency has to come from them
 apk_constraints() { # what the world gets for apk to drop the packages that go
 	local name
 	for name in $REMOVE_PKGS $FOREIGN_WORLD; do
-		# sing-box-forkop provides sing-box, so a conflict with that name would be one with itself;
+		# sing-box-NexRoute provides sing-box, so a conflict with that name would be one with itself;
 		# left unversioned, the name goes to it instead of the package of that name
 		if [ "$name" = sing-box ]; then echo sing-box; else echo "!$name"; fi
 	done
 }
 
 packages_in_transaction() {
-	[ -z "$FILE_CORE" ] || [ "$CORE_REINSTALL" = 1 ] || echo sing-box-forkop
+	[ -z "$FILE_CORE" ] || [ "$CORE_REINSTALL" = 1 ] || echo "$CORE_PACKAGE"
 	[ -z "$FILE_NEXROUTE" ] || echo nexroute
 	[ -z "$FILE_APP" ] || echo luci-app-nexroute
 	[ -z "$FILE_I18N" ] || echo luci-i18n-nexroute-ru
@@ -1354,7 +1372,7 @@ install_dependencies() {
 	step dependencies "$(t 'Installing dependencies: %s' 'Установка зависимостей: %s' "$(commas "$DEPS_MISSING")")"
 	# shellcheck disable=SC2086
 	run detached "$PM" "$([ "$PM" = apk ] && echo add || echo install)" $DEPS_MISSING ||
-		fail 3 dependencies "$(t 'Cannot install the dependencies; nexroute and sing-box-forkop were not touched' 'Не удалось установить зависимости, nexroute и sing-box-forkop не тронуты')" "$(network_hint)"
+		fail 3 dependencies "$(t 'Cannot install the dependencies; nexroute and sing-box-NexRoute were not touched' 'Не удалось установить зависимости, nexroute и sing-box-NexRoute не тронуты')" "$(network_hint)"
 	# shellcheck disable=SC2086
 	pulled_in $DEPS_MISSING
 	refresh_db
@@ -1555,9 +1573,10 @@ repair_opkg_db() { # opkg leaves its status file cut short when the flash runs o
 
 check_installed() { # what the transaction left, against what it was to install
 	local problems='' name reason db_hint=''
-	[ -z "$FILE_CORE" ] || [ "$(pkg_version sing-box-forkop)" = "$(field "$(control_of "$FILE_CORE")" Version)" ] || problems="$problems sing-box-forkop"
-	[ -z "$FILE_CORE" ] || [ "$(cat /usr/share/sing-box-forkop/variant 2>/dev/null)" = "$CORE_VARIANT" ] || contains sing-box-forkop "$problems" || problems="$problems sing-box-forkop"
-	[ -z "$FILE_CORE" ] || [ "$(cat /usr/share/sing-box-forkop/repository 2>/dev/null)" = "$CORE_REPO" ] || contains sing-box-forkop "$problems" || problems="$problems sing-box-forkop"
+	[ -z "$FILE_CORE" ] || [ "$(pkg_version "$CORE_PACKAGE")" = "$(field "$(control_of "$FILE_CORE")" Version)" ] || problems="$problems $CORE_PACKAGE"
+	[ -z "$FILE_CORE" ] || [ -z "$(pkg_version "$CORE_LEGACY_PACKAGE")" ] || problems="$problems $CORE_LEGACY_PACKAGE"
+	[ -z "$FILE_CORE" ] || [ "$(cat /usr/share/sing-box-forkop/variant 2>/dev/null)" = "$CORE_VARIANT" ] || contains "$CORE_PACKAGE" "$problems" || problems="$problems $CORE_PACKAGE"
+	[ -z "$FILE_CORE" ] || [ "$(cat /usr/share/sing-box-forkop/repository 2>/dev/null)" = "$CORE_REPO" ] || contains "$CORE_PACKAGE" "$problems" || problems="$problems $CORE_PACKAGE"
 	[ -z "$FILE_NEXROUTE" ] || [ "$(pkg_version nexroute)" = "$F_VERSION" ] || problems="$problems nexroute"
 	[ -z "$FORK_URL" ] || [ "$(pkg_url nexroute)" != "$FORK_URL" ] || contains nexroute "$problems" || problems="$problems nexroute"
 	[ -z "$FILE_APP" ] || [ "$(pkg_version luci-app-nexroute)" = "$F_VERSION" ] || problems="$problems luci-app-nexroute"
@@ -1722,9 +1741,9 @@ summary() {
 		result=$(t 'NexRoute is updated to %s' 'NexRoute обновлён до %s' "$RESULT_NEXROUTE")
 	elif [ "$CORE_ACTION" = install ]; then
 		if [ -n "$CORE_OLD" ] && [ "$CORE_REINSTALL" = 0 ]; then
-			result=$(t 'sing-box-forkop is updated to %s (%s)' 'sing-box-forkop обновлён до %s (%s)' "$RESULT_CORE" "$RESULT_VARIANT")
+			result=$(t 'sing-box-NexRoute is updated to %s (%s)' 'sing-box-NexRoute обновлён до %s (%s)' "$RESULT_CORE" "$RESULT_VARIANT")
 		else
-			result=$(t 'sing-box-forkop %s (%s) is installed' 'sing-box-forkop %s (%s) установлен' "$RESULT_CORE" "$RESULT_VARIANT")
+			result=$(t 'sing-box-NexRoute %s (%s) is installed' 'sing-box-NexRoute %s (%s) установлен' "$RESULT_CORE" "$RESULT_VARIANT")
 		fi
 		runs=$(t ', NexRoute is running' ', NexRoute запущен')
 	else
@@ -1746,10 +1765,10 @@ uninstall() {
 	local packages='' name file out="$WORK/remove" before='' users
 	refresh_db
 	# podkop and the like stay beside NexRoute on its core, which provides sing-box: the core goes with them
-	users=$(needed_by sing-box-forkop "$CORE_PROVIDES")
-	for name in luci-i18n-nexroute-ru luci-app-nexroute nexroute sing-box-forkop; do
+	users=$(needed_by "$CORE_PACKAGE" "$CORE_LEGACY_PACKAGE" "$CORE_PROVIDES")
+	for name in luci-i18n-nexroute-ru luci-app-nexroute nexroute "$CORE_PACKAGE" "$CORE_LEGACY_PACKAGE"; do
 		[ -n "$(pkg_version "$name")" ] || continue
-		[ "$name" != sing-box-forkop ] || [ -z "$users" ] || continue
+		case "$name" in "$CORE_PACKAGE" | "$CORE_LEGACY_PACKAGE") [ -z "$users" ] || continue ;; esac
 		packages="$packages $name"
 		before="$before$name $(pkg_version "$name")
 "
@@ -1786,8 +1805,9 @@ uninstall() {
 		[ -z "$(pkg_version "$name")" ] ||
 			fail 3 transaction "$(t '%s was not removed: %s' 'Пакет %s не удалён: %s' "$name" "$(pm_errors "$out")")"
 	done
-	[ -z "$users" ] || [ -z "$(pkg_version sing-box-forkop)" ] ||
-		warn core_kept "$(t 'sing-box-forkop stays for %s' 'sing-box-forkop остаётся для %s' "$(commas "$users")")"
+	if [ -n "$users" ] && { [ -n "$(pkg_version "$CORE_PACKAGE")" ] || [ -n "$(pkg_version "$CORE_LEGACY_PACKAGE")" ]; }; then
+		warn core_kept "$(t 'sing-box-NexRoute stays for %s' 'sing-box-NexRoute остаётся для %s' "$(commas "$users")")"
+	fi
 	if [ "$PURGE" = 1 ]; then
 		for file in /etc/config/nexroute /etc/config/nexroute.* /etc/config/nexroute-opkg /etc/nexroute; do
 			[ ! -e "$file" ] || rm -rf "$file"

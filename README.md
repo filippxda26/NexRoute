@@ -190,7 +190,7 @@ NexRoute — самостоятельный форк [Forkop](https://github.com
 
 Внешние зависимости:
 
-- [sing-box-NexRoute](https://github.com/filippxda26/sing-box-NexRoute) — ядро маршрутизации и подключений;
+- [sing-box-NexRoute](https://github.com/filippxda26/sing-box-NexRoute) — ядро маршрутизации и подключений; пакет OpenWrt называется `sing-box-NexRoute` и заменяет старый `sing-box-forkop`;
 - [forkop-lists](https://github.com/ushan0v/forkop-lists) — встроенные списки правил.
 
 NexRoute распространяется по лицензии [GPL-2.0-or-later](LICENSE).

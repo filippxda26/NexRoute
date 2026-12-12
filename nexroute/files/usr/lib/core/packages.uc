@@ -114,14 +114,14 @@ function sing_box_variant() {
     return value in [ "base", "full", "tiny", "custom" ] ? value : "";
 }
 
-// Keep the old component label until a package from our fork is actually installed.
+// The repository marker identifies our fork while the package ID migrates.
 function sing_box_name() {
     return trim(fs.readfile(paths.sing_box_repository) ?? "") == "filippxda26/sing-box-NexRoute"
         ? "sing-box-NexRoute" : "sing-box-forkop";
 }
 
 function version(name) {
-    if (name == "sing-box-forkop" && installed(name) && fs.stat(paths.sing_box_version) != null)
+    if ((name == "sing-box-NexRoute" || name == "sing-box-forkop") && installed(name) && fs.stat(paths.sing_box_version) != null)
         return recorded_sing_box_version();
     return apk_version(name) || opkg_version(name);
 }
