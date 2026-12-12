@@ -1330,6 +1330,15 @@ apk_constraints() { # what the world gets for apk to drop the packages that go
 	done
 }
 
+apk_world_targets() { # world entries to unpin while APK solves the replacement transaction
+	apk_constraints
+	[ -z "$FILE_CORE" ] || echo "$CORE_PACKAGE"
+	[ -z "$FILE_NEXROUTE" ] || echo nexroute
+	[ -z "$FILE_APP" ] || echo luci-app-nexroute
+	[ -z "$FILE_I18N" ] || echo luci-i18n-nexroute-ru
+	[ -z "$FILE_IP" ] || echo ip-tiny
+}
+
 packages_in_transaction() {
 	[ -z "$FILE_CORE" ] || [ "$CORE_REINSTALL" = 1 ] || echo "$CORE_PACKAGE"
 	[ -z "$FILE_NEXROUTE" ] || echo nexroute
@@ -1347,7 +1356,7 @@ preflight() { # every package manager command apply runs, simulated
 		# Drop the old package's pinned world entry only for the simulation. APK
 		# otherwise keeps the legacy core selected alongside the new package.
 		apk_world_save "$WORK/world.preflight"
-		world_drop $(apk_constraints) ||
+		world_drop $(apk_world_targets) ||
 			fail 1 package_manager "$(t 'Cannot prepare /etc/apk/world for the package check' 'Не удалось подготовить /etc/apk/world для проверки пакетов')"
 		# as the transaction runs once the dependencies are in
 		# shellcheck disable=SC2086
@@ -1566,21 +1575,24 @@ transaction() {
 		# Remove old hashed world pins before APK solves the package-name migration.
 		# Keep a copy so a failed transaction that leaves the old core installed can roll back.
 		apk_world_save "$WORK/world.transaction"
-		world_drop $(apk_constraints) ||
+		world_drop $(apk_world_targets) ||
 			fail 3 package_manager "$(t 'Cannot prepare /etc/apk/world for package installation' 'Не удалось подготовить /etc/apk/world для установки пакетов')"
 		# the dependencies are in: the feed indexes would take RAM and the network while NexRoute is down
 		# shellcheck disable=SC2086
 		perform "$out" detached apk add --allow-untrusted $APK_OFFLINE "$@" || status=$?
 		if [ "$status" = 0 ]; then
-			# Remove temporary negative constraints written by apk.
+			# Remove temporary negative constraints written by apk; keep the new package pins.
 			# shellcheck disable=SC2046
 			world_drop $(apk_constraints)
 		else
 			refresh_db
-			if [ -n "$(pkg_version "$CORE_LEGACY_PACKAGE")" ] && [ -z "$(pkg_version "$CORE_PACKAGE")" ]; then
+			if [ -n "$(pkg_version "$CORE_LEGACY_PACKAGE")" ] &&
+				[ -z "$(pkg_version "$CORE_PACKAGE")" ] &&
+				[ "$(pkg_version nexroute)" = "$NEXROUTE_OLD" ]; then
+				# The old core and old backend are both intact: restore their original world pins.
 				apk_world_restore "$WORK/world.transaction"
 			else
-				# Do not restore a pin to a package APK has already removed.
+				# Do not restore pins to packages APK has already replaced or removed.
 				# shellcheck disable=SC2046
 				world_drop $(apk_constraints)
 			fi
