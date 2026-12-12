@@ -3773,7 +3773,7 @@ function createInstallerRun(options) {
 // src/nexroute/tabs/components/removeDialog.ts
 function removedPackages(info) {
   if (!info.loaded) {
-    return ["NexRoute", "sing-box-forkop"];
+    return ["NexRoute", info.sing_box_name || "sing-box-forkop"];
   }
   const packages = [
     info.nexroute_version ? `NexRoute ${info.nexroute_version}` : "NexRoute"
@@ -3782,7 +3782,7 @@ function removedPackages(info) {
   if (version === "not installed") {
     return packages;
   }
-  let core = "sing-box-forkop";
+  let core = info.sing_box_name || "sing-box-forkop";
   if (version && version !== "unknown") {
     core += ` ${version}`;
   }
@@ -14003,7 +14003,7 @@ function reportText(input, attachments) {
     versions.push(`LuCI ${input.luciVersion}`);
   }
   versions.push(
-    `sing-box-forkop ${systemInfo.sing_box_version}` + (systemInfo.sing_box_variant ? ` (${systemInfo.sing_box_variant})` : "")
+    `${systemInfo.sing_box_name || "sing-box-forkop"} ${systemInfo.sing_box_version}` + (systemInfo.sing_box_variant ? ` (${systemInfo.sing_box_variant})` : "")
   );
   const system = [
     versions.join(" \xB7 "),
@@ -14697,7 +14697,7 @@ function renderDiagnosticSystemInfoWidget() {
     { key: "NexRoute", value: nexrouteVersion },
     ...diagnosticsSystemInfo.loaded && luciVersion !== nexrouteVersion ? [{ key: "LuCI", value: luciVersion }] : [],
     {
-      key: "sing-box-forkop",
+      key: diagnosticsSystemInfo.sing_box_name || "sing-box-forkop",
       value: formatSingBoxVersion(diagnosticsSystemInfo),
       badge: diagnosticsSystemInfo.sing_box_variant
     },

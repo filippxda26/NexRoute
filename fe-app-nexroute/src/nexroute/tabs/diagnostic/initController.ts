@@ -477,7 +477,7 @@ function renderDiagnosticSystemInfoWidget() {
       ? [{ key: 'LuCI', value: luciVersion }]
       : []),
     {
-      key: 'sing-box-forkop',
+      key: diagnosticsSystemInfo.sing_box_name || 'sing-box-forkop',
       value: formatSingBoxVersion(diagnosticsSystemInfo),
       badge: diagnosticsSystemInfo.sing_box_variant,
     },

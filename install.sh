@@ -421,6 +421,20 @@ pkg_depends() { # the dependencies of installed package $1
 	awk -F '\t' -v p="$1" '$1 == p { print $3; exit }' "$WORK/db"
 }
 
+pkg_provides() { # pkg_provides PACKAGE NAME: whether an installed package provides NAME
+	awk -F '\t' -v package="$1" -v wanted="$2" '
+		$1 == package {
+			n = split($4, a, /[ ,]+/)
+			for (i = 1; i <= n; i++) {
+				name = a[i]
+				sub(/[<>=~].*/, "", name)
+				if (name == wanted) found = 1
+			}
+		}
+		END { exit !found }
+	' "$WORK/db"
+}
+
 core_requirement() { # the sing-box-NexRoute version a Depends field asks for: opkg "(>= V)", apk ">=V"
 	printf '%s\n' "$1" | sed -n 's/.*sing-box-NexRoute *(* *>= *\([^), ]*\).*/\1/p; s/.*sing-box-NexRoute>=\([^), ]*\).*/\1/p'
 }
@@ -982,6 +996,12 @@ resolve_release() {
 decide_nexroute() { # the NexRoute packages to install, NEED_*, and the NexRoute that will run
 	if [ -n "$NEXROUTE_OLD" ]; then
 		[ -z "$I18N_OLD" ] || I18N=1
+		# Older all-in-one NexRoute packages provide the translation virtually instead of
+		# installing luci-i18n-nexroute-ru as a separate package. Migrate that provider too.
+		if [ -z "$I18N_OLD" ] && pkg_provides nexroute luci-i18n-nexroute-ru; then
+			I18N=1
+			info "$(t 'The installed NexRoute package includes the Russian translation; it will be migrated to its separate package' 'Установленный пакет NexRoute включает русский перевод; он будет перенесён в отдельный пакет')"
+		fi
 	else
 		# a first install brings the page's Russian translation unless LuCI is set to another language
 		case "$(uci -q get luci.main.lang)" in '' | auto | ru*) I18N=1 ;; esac
