@@ -124,7 +124,7 @@ var textE = element;
 var pageRoot = null;
 function versionRow(name, id) {
   return textE("div", { class: "fkp_components-page__version" }, [
-    textE("b", {}, name),
+    textE("b", { id: id + "-name" }, name),
     textE("div", { id })
   ]);
 }
@@ -4554,6 +4554,9 @@ function initController() {
     const loaded = Boolean(info.loaded);
     part(root, "components-nexroute-version").replaceChildren(
       loaded ? info.nexroute_version : ""
+    );
+    part(root, "components-core-version-name").replaceChildren(
+      loaded && info.sing_box_name ? info.sing_box_name : "sing-box-forkop"
     );
     const core = part(root, "components-core-version");
     core.replaceChildren(loaded ? info.sing_box_version : "");
