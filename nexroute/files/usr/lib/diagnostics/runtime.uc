@@ -62,6 +62,7 @@ function system_info() {
         luci_app_version: luci_app_version(),
         sing_box_version: installed ? (singbox_runtime.version() || "unknown") : "not installed",
         sing_box_variant: installed ? packages.sing_box_variant() : "",
+        sing_box_name: installed ? packages.sing_box_name() : "",
         openwrt_version: openwrt_release(),
         device_model: common.read_first_line("/tmp/sysinfo/model") || "unknown",
         generated_at: common.now_seconds()

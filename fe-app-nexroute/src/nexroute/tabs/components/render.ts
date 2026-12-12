@@ -5,7 +5,7 @@ export let pageRoot: HTMLElement | null = null;
 
 function versionRow(name: string, id: string) {
   return E('div', { class: 'fkp_components-page__version' }, [
-    E('b', {}, name),
+    E('b', { id: id + '-name' }, name),
     E('div', { id }),
   ]);
 }

@@ -506,6 +506,7 @@ export namespace NexRoute {
     luci_app_version: string;
     sing_box_version: string;
     sing_box_variant?: string;
+    sing_box_name?: string;
     openwrt_version: string;
     device_model: string;
     generated_at?: number;

@@ -27,7 +27,7 @@
 set -u
 
 NEXROUTE_REPO=filippxda26/NexRoute
-CORE_REPO=ushan0v/sing-box-forkop
+CORE_REPO=filippxda26/sing-box-NexRoute
 # github.com answers a release link with a header line longer than uclient-fetch reads
 API_URL=https://api.github.com
 MIRROR=${NEXROUTE_DOWNLOAD_URL:-}
@@ -56,7 +56,7 @@ MODE=install VARIANT='' ASK_VARIANT=0 PURGE=0 QUIET=0 LANG_OPT='' BAD_ARG=''
 RU=0 INTERACTIVE=0 ASKED=0 PROMPTING=0 ANSWER='' C_STEP='' C_OK='' C_WARN='' C_ERR='' C_BOLD='' C_OFF=''
 WORK='' LOCKED=0
 PM='' PM_DB='' EXT='' ARCH='' RELEASE='' FLASH_MOUNT=/ FLASH_FS=''
-NEXROUTE_OLD='' APP_OLD='' I18N_OLD='' CORE_OLD='' CORE_OLD_VARIANT='' CONFIG_VERSION='' FORK_URL=''
+NEXROUTE_OLD='' APP_OLD='' I18N_OLD='' CORE_OLD='' CORE_OLD_VARIANT='' CORE_OLD_REPOSITORY='' CONFIG_VERSION='' FORK_URL=''
 NEXROUTE_ENABLED=0 NEXROUTE_RUNNING=0 STARTED=0
 FOREIGN_PKGS='' FOREIGN_WORLD='' FOREIGN_FILES='' LEFTOVERS=''
 F_VERSION='' F_TAG='' F_CORE_MIN='' C_VERSION='' C_TAG='' C_NEXROUTE_MIN=''
@@ -825,7 +825,10 @@ read_state() {
 	APP_OLD=$(pkg_version luci-app-nexroute)
 	I18N_OLD=$(pkg_version luci-i18n-nexroute-ru)
 	CORE_OLD=$(pkg_version sing-box-forkop)
-	[ -z "$CORE_OLD" ] || CORE_OLD_VARIANT=$(cat /usr/share/sing-box-forkop/variant 2>/dev/null)
+	if [ -n "$CORE_OLD" ]; then
+		CORE_OLD_VARIANT=$(cat /usr/share/sing-box-forkop/variant 2>/dev/null)
+		CORE_OLD_REPOSITORY=$(cat /usr/share/sing-box-forkop/repository 2>/dev/null)
+	fi
 	[ ! -f /etc/config/nexroute ] || CONFIG_VERSION=$(uci -q get nexroute.settings.config_version)
 	nexroute_status
 	[ "$MODE" != install ] || read_legacy_state
@@ -884,7 +887,7 @@ fetch_or_fail() { # fetch_or_fail URL FILE NAME RELEASE: a file of a release, or
 
 fetch_release() { # fetch_release nexroute|core: the latest release's manifest, and from the API its files
 	local repo=$NEXROUTE_REPO name=NexRoute package=nexroute manifest="$WORK/$1.json" url status=0
-	[ "$1" = nexroute ] || repo=$CORE_REPO name=sing-box-forkop package=sing-box-forkop
+	[ "$1" = nexroute ] || repo=$CORE_REPO name=sing-box-NexRoute package=sing-box-forkop
 	if [ -z "$MIRROR" ]; then
 		download "$API_URL/repos/$repo/releases/latest" "$WORK/$1.release"
 		status=$?
@@ -997,7 +1000,7 @@ decide_core() { # the build, the core release and whether the core is installed
 		if [ "$order" = 1 ]; then
 			info "$(t 'sing-box-forkop %s is newer than the latest release %s and stays' 'sing-box-forkop %s новее последнего релиза %s и остаётся' "$CORE_OLD" "$C_VERSION")"
 			RESULT_CORE=$CORE_OLD RESULT_VARIANT=$CORE_OLD_VARIANT
-		elif [ "$order" != 0 ] || [ "$CORE_VARIANT" != "$CORE_OLD_VARIANT" ]; then
+		elif [ "$order" != 0 ] || [ "$CORE_VARIANT" != "$CORE_OLD_VARIANT" ] || [ "$CORE_OLD_REPOSITORY" != "$CORE_REPO" ]; then
 			CORE_ACTION=install
 			[ "$order" != 0 ] || CORE_REINSTALL=1
 		fi
@@ -1554,6 +1557,7 @@ check_installed() { # what the transaction left, against what it was to install
 	local problems='' name reason db_hint=''
 	[ -z "$FILE_CORE" ] || [ "$(pkg_version sing-box-forkop)" = "$(field "$(control_of "$FILE_CORE")" Version)" ] || problems="$problems sing-box-forkop"
 	[ -z "$FILE_CORE" ] || [ "$(cat /usr/share/sing-box-forkop/variant 2>/dev/null)" = "$CORE_VARIANT" ] || contains sing-box-forkop "$problems" || problems="$problems sing-box-forkop"
+	[ -z "$FILE_CORE" ] || [ "$(cat /usr/share/sing-box-forkop/repository 2>/dev/null)" = "$CORE_REPO" ] || contains sing-box-forkop "$problems" || problems="$problems sing-box-forkop"
 	[ -z "$FILE_NEXROUTE" ] || [ "$(pkg_version nexroute)" = "$F_VERSION" ] || problems="$problems nexroute"
 	[ -z "$FORK_URL" ] || [ "$(pkg_url nexroute)" != "$FORK_URL" ] || contains nexroute "$problems" || problems="$problems nexroute"
 	[ -z "$FILE_APP" ] || [ "$(pkg_version luci-app-nexroute)" = "$F_VERSION" ] || problems="$problems luci-app-nexroute"

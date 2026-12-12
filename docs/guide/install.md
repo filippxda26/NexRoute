@@ -14,7 +14,7 @@
 sh <(wget -O - https://raw.githubusercontent.com/filippxda26/NexRoute/main/install.sh)
 ```
 
-Команда устанавливает или обновляет [NexRoute](https://github.com/filippxda26/NexRoute) и [sing-box-forkop](https://github.com/ushan0v/sing-box-forkop). Если новая версия меняет формат настроек, NexRoute переведёт их сам, а прежние сохранит в `/etc/config/nexroute.<версия>-<дата>`.
+Команда устанавливает или обновляет [NexRoute](https://github.com/filippxda26/NexRoute) и [sing-box-NexRoute](https://github.com/filippxda26/sing-box-NexRoute). Если новая версия меняет формат настроек, NexRoute переведёт их сам, а прежние сохранит в `/etc/config/nexroute.<версия>-<дата>`.
 
 Если установка не удалась, полный журнал лежит в `/tmp/nexroute-install.log`.
 
@@ -22,7 +22,7 @@ sh <(wget -O - https://raw.githubusercontent.com/filippxda26/NexRoute/main/insta
 
 ## Сборки ядра
 
-При первой установке установщик спросит, какую сборку ядра [sing-box-forkop](https://github.com/ushan0v/sing-box-forkop) поставить. При обновлении остаётся установленная.
+При первой установке установщик спросит, какую сборку ядра [sing-box-NexRoute](https://github.com/filippxda26/sing-box-NexRoute) поставить. При обновлении остаётся установленная.
 
 | | tiny | base, рекомендуется | full |
 | --- | :---: | :---: | :---: |
@@ -45,7 +45,7 @@ sh <(wget -O - https://raw.githubusercontent.com/filippxda26/NexRoute/main/insta
 sh <(wget -O - https://raw.githubusercontent.com/filippxda26/NexRoute/main/install.sh) --variant
 ```
 
-Ядро можно собрать и самому, только с нужными протоколами. NexRoute подстроится под такую сборку и покажет на странице только то, что в ней есть. Как собрать, описано в разделе [Сборки](https://github.com/ushan0v/sing-box-forkop#сборки) README ядра.
+Ядро можно собрать и самому, только с нужными протоколами. NexRoute подстроится под такую сборку и покажет на странице только то, что в ней есть. Как собрать, описано в разделе [Сборки](https://github.com/filippxda26/sing-box-NexRoute#сборки) README ядра.
 
 ## Удаление
 

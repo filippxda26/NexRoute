@@ -13,6 +13,7 @@ diagnostics.paths.nexroute_config = dir + "/nexroute";
 packages.paths.opkg_status = dir + "/missing-status";
 packages.paths.sing_box_version = dir + "/sing-box-version";
 packages.paths.sing_box_variant = dir + "/sing-box-variant";
+packages.paths.sing_box_repository = dir + "/sing-box-repository";
 
 t.test("the status is the stable runtime the page reads, in the same words", () => {
     health.nexroute_stably_running = () => true;
@@ -28,6 +29,9 @@ t.test("the core version comes from what the core records while the package mana
     fs.writefile(diagnostics.paths.luci_view + "/main.js", "var NEXROUTE_LUCI_APP_VERSION = \"runtime-test\";\n");
     stub.commands([ [ "sh -c command -v apk", { status: 1 } ], [ /command -v/, {} ], [ "opkg", { status: 1 } ] ]);
     let info = diagnostics.system_info();
+    t.eq(info.sing_box_name, "sing-box-forkop");
+    fs.writefile(packages.paths.sing_box_repository, "filippxda26/sing-box-NexRoute\n");
+    t.eq(diagnostics.system_info().sing_box_name, "sing-box-NexRoute");
     stub.restore();
     t.eq([ info.sing_box_version, info.sing_box_variant, info.luci_app_version ], [ "1.13.14-extended-2.5.3-f1", "full", "runtime-test" ]);
 });

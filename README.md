@@ -75,7 +75,7 @@ NexRoute развивается отдельно от исходного Forkop,
 | Оперативная память | От 128 МБ; рекомендуется 256 МБ |
 | Свободная флеш-память | Примерно 18–38 МБ в зависимости от сборки ядра |
 | Интерфейс управления | LuCI |
-| Ядро | [sing-box-forkop](https://github.com/ushan0v/sing-box-forkop) |
+| Ядро | [sing-box-NexRoute](https://github.com/filippxda26/sing-box-NexRoute) |
 
 ### Сборки ядра
 
@@ -190,7 +190,7 @@ NexRoute — самостоятельный форк [Forkop](https://github.com
 
 Внешние зависимости:
 
-- [sing-box-forkop](https://github.com/ushan0v/sing-box-forkop) — ядро маршрутизации и подключений;
+- [sing-box-NexRoute](https://github.com/filippxda26/sing-box-NexRoute) — ядро маршрутизации и подключений;
 - [forkop-lists](https://github.com/ushan0v/forkop-lists) — встроенные списки правил.
 
 NexRoute распространяется по лицензии [GPL-2.0-or-later](LICENSE).

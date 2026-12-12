@@ -269,6 +269,9 @@ export function initController(): void {
     part(root, 'components-nexroute-version').replaceChildren(
       loaded ? info.nexroute_version : '',
     );
+    part(root, 'components-core-version-name').replaceChildren(
+      loaded && info.sing_box_name ? info.sing_box_name : 'sing-box-forkop',
+    );
     const core = part(root, 'components-core-version');
     core.replaceChildren(loaded ? info.sing_box_version : '');
     if (loaded && info.sing_box_variant) {
