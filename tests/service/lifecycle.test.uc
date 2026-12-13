@@ -1,0 +1,742 @@
+// The lifecycle against a model of the router: sing-box, the nft table and the
+// workers are state the fakes change, and every action is judged by the order of
+// what it did.
+
+let t = require("t");
+let stub = require("stub");
+let fs = require("fs");
+let repo = require("repo");
+let validator = require("config.validator");
+let server = require("server.service");
+let generator = require("singbox.generator");
+let runtime = require("singbox.runtime");
+let nft = require("nft.apply");
+let nft_state = require("nft.state");
+let rulesets = require("nft.ruleset_sync");
+let health = require("service.health");
+let watch = require("service.singbox_watch");
+let migration = require("config.migration");
+let fixture = require("fixture");
+let lifecycle = require("service.lifecycle");
+
+let world = null;
+let real_sleep = global.sleep;
+
+const CHANGED_TABLE = "table inet NexRouteTable\nadd rule inet NexRouteTable mangle jump x\n";
+const NOTHING_TO_RUN = "[warn] NexRoute has nothing to run: no section with servers and no VPN server is enabled. Set up a section or a VPN server, then start NexRoute";
+
+function event(name) {
+    push(world.events, name);
+}
+
+function reset(options) {
+    let dir = stub.tmpdir();
+    lifecycle.paths.config = dir + "/nexroute.config";
+    lifecycle.paths.lock = dir + "/start.lock";
+    lifecycle.paths.pending_reload = dir + "/reload.pending";
+    lifecycle.paths.planned_stop = dir + "/planned-stop";
+    lifecycle.paths.applied_nft = dir + "/runtime.nft";
+    lifecycle.paths.rc_dir = dir + "/rc.d";
+    lifecycle.paths.sing_box_init = dir + "/sing-box";
+    fs.writefile(lifecycle.paths.sing_box_init, "#!/bin/sh\n");
+    fs.chmod(lifecycle.paths.sing_box_init, 0755);
+    fs.writefile(lifecycle.paths.config, "config nexroute\n");
+    lifecycle.paths.shipped_config = dir + "/default-config";
+    fs.writefile(lifecycle.paths.shipped_config, "config settings 'settings'\n\toption config_version '2.0.0'\n");
+    fixture.seed({ settings: { config_version: options?.config_version ?? "2.0.0" } });
+
+    world = {
+        dir,
+        events: [],
+        logs: [],
+        pid: 0,
+        registered: false,
+        ticks: 100,
+        ports: false,
+        network: false,
+        capture: true,
+        script: "table inet NexRouteTable\n",
+        config_changed: false,
+        slept: 0,
+        // What the core does on its own between two looks of a wait.
+        on_sleep: null,
+        ...(options ?? {})
+    };
+
+    migration.start = () => {
+        event("configuration migrated");
+        return !world.migration_fails;
+    };
+    validator.check_requirements = () => { if (world.requirements_fail) die("requirements"); };
+    validator.validate = () => { if (world.invalid) die("Section 'x' is broken. Aborted."); };
+    server.prepare = () => {};
+    server.remove_orphans = () => { world.orphans_removed = true; };
+    server.sync_firewall = (clear) => event(clear ? "firewall closed" : "firewall opened");
+    generator.runnable = () => !world.nothing_to_run;
+    runtime.configure_service = () => {};
+    runtime.write_config = (checked) => {
+        event(checked ? "config checked" : "config written");
+        if (world.config_fails)
+            die("Failed to generate sing-box configuration: broken");
+        return world.config_changed;
+    };
+    nft.ensure_bridge_netfilter_disabled = () => !world.bridge_fails;
+    nft.build = () => {
+        if (world.build_fails)
+            die("duplicate nft section: x");
+        return { script: world.script, skipped: [] };
+    };
+    nft.apply = (built) => {
+        if (world.nft_fails)
+            die("nft refused the ruleset: Error: broken");
+        event("nft applied");
+        world.network = true;
+    };
+    runtime.bound_devices = () => world.bound ?? [];
+    nft.route_bound_devices = (devices) => {
+        if (world.bound_rules_fail && length(devices) > 0)
+            die("Failed to add the IPv4 routing rule of interface wwan0");
+        if (length(devices) > 0 || length(world.bound_rules ?? []) > 0)
+            event("bound to " + (length(devices) > 0 ? join(" ", devices) : "nothing"));
+        world.bound_rules = devices;
+    };
+    // A network restart takes the routing and leaves the table.
+    nft.ensure_tproxy_routing = () => {
+        if (world.routing_fails)
+            die("Failed to add the IPv4 TProxy routing rule");
+        event("routing restored");
+        world.routing_lost = false;
+    };
+    nft_state.table_present = () => world.network;
+    for (let name in [ "tproxy_marking_rule4_present", "tproxy_marking_rule6_present", "tproxy_route4_present", "tproxy_route6_present", "source_check_rule4_present" ])
+        nft_state[name] = () => false;
+    nft_state.ipv6_enabled = () => !world.ipv6_off;
+    health.sing_box_service_pid_runtime = () => world.pid;
+    health.sing_box_service_registered = () => world.registered;
+    health.pid_is_sing_box = (pid) => pid == world.pid && pid > 0 && !world.forked;
+    health.start_ticks = (pid) => pid == world.pid ? world.ticks : null;
+    health.sing_box_runtime_ports_ready = () => world.ports;
+    health.nexroute_runtime_network_configured = () => world.network && world.capture && !world.routing_lost;
+    health.sing_box_service_running = () => world.pid > 0;
+    health.nexroute_running = () => world.pid > 0 && world.ports && world.network && world.capture && !world.routing_lost;
+    watch.start_worker = () => { event("watcher started"); return !world.watcher_fails; };
+    watch.stop_worker = () => { event("watcher stopped"); return true; };
+    rulesets.start_worker = () => { event("rule-set worker started"); return !world.ruleset_fails; };
+    rulesets.stop_worker = () => { event("rule-set worker stopped"); return true; };
+    rulesets.worker_current = () => !world.worker_stale;
+
+    global.sleep = function(ms) {
+        world.slept++;
+        if (world.on_sleep != null)
+            world.on_sleep();
+    };
+
+    stub.commands([
+        stub.logger(world.logs),
+        [ "pgrep", () => ({ status: world.stray_sing_box ? 0 : 1 }) ],
+        [ "dmesg", () => ({ stdout: world.kernel_log ?? "" }) ],
+        [ "netstat -lnt", () => ({ stdout: world.netstat ?? "" }) ],
+        [ dir + "/sing-box start", () => {
+            event("sing-box started");
+            world.registered = true;
+            world.pid = 4242;
+            world.ticks = 100;
+            world.ports = true;
+            return {};
+        } ],
+        [ dir + "/sing-box reload", () => {
+            event("sing-box reloaded");
+            if (!world.capture)
+                event("reloaded with the capture paused");
+            world.ports = false;
+            world.on_sleep = () => { world.ports = !world.reload_never_ready; };
+            return { status: world.reload_fails ? 1 : 0 };
+        } ],
+        [ dir + "/sing-box stop", () => {
+            event("sing-box stopped");
+            if (world.stop_fails)
+                return { status: 1 };
+            world.registered = false;
+            world.pid = 0;
+            world.ports = false;
+            return {};
+        } ],
+        [ join(" ", nft.capture_command(false)), () => {
+            event("capture paused");
+            world.capture = false;
+            return { status: world.pause_fails ? 1 : 0 };
+        } ],
+        [ join(" ", nft.capture_command(true)), () => {
+            if (world.ports)
+                event("capture resumed");
+            else
+                event("capture resumed before sing-box was ready");
+            world.capture = true;
+            return { status: world.resume_fails ? 1 : 0 };
+        } ],
+        [ "nft delete table inet NexRouteTable", () => {
+            event("nft table deleted");
+            if (!world.table_delete_fails)
+                world.network = false;
+            return { status: world.table_delete_fails ? 1 : 0 };
+        } ]
+    ]);
+}
+
+function finish() {
+    stub.restore();
+    global.sleep = real_sleep;
+}
+
+function run(action) {
+    let result = stub.capture(action);
+    finish();
+    return result;
+}
+
+function started() {
+    reset();
+    run(() => lifecycle.start());
+    let previous = world;
+    return previous;
+}
+
+function running(options) {
+    reset(options);
+    world.registered = true;
+    world.pid = 4242;
+    world.ticks = 100;
+    world.ports = true;
+    world.network = true;
+    fs.writefile(lifecycle.paths.applied_nft, "table inet NexRouteTable\n");
+}
+
+function failures_logged() {
+    return filter(world.logs, (line) => match(line, /^\[(error|fatal)\]/) != null);
+}
+
+function reloaded(options, reason) {
+    running(options);
+    let result = run(() => lifecycle.reload(reason ?? "on_config_change"));
+    return result;
+}
+
+t.test("a start answers only once sing-box is ready, then turns the table on, then the workers", () => {
+    reset();
+    let result = run(() => lifecycle.start());
+    t.eq(result.result, 0);
+    t.eq(world.events, [ "firewall opened", "config checked", "sing-box started", "nft applied", "watcher started", "rule-set worker started" ]);
+    t.eq(fs.readfile(lifecycle.paths.applied_nft), world.script, "the applied table is recorded");
+    t.eq(world.logs, [ "[info] Starting NexRoute", "[info] NexRoute started" ]);
+    t.eq(result.stdout, "", "a start prints nothing");
+});
+
+t.test("what the core sends bound to a device is routed from before it starts until it stops", () => {
+    reset({ bound: [ "eth1", "wwan0" ] });
+    t.eq(run(() => lifecycle.start()).result, 0);
+    t.eq(world.events, [ "firewall opened", "config checked", "bound to eth1 wwan0", "sing-box started", "nft applied", "watcher started",
+        "rule-set worker started" ]);
+    run(() => lifecycle.stop());
+    t.contains(world.events, "bound to nothing");
+    t.eq(world.bound_rules, []);
+
+    reset({ bound: [ "wwan0" ], bound_rules_fail: true });
+    let result = run(() => lifecycle.start());
+    t.eq(result.result, 1);
+    t.eq(failures_logged(), [ "[error] Failed to add the IPv4 routing rule of interface wwan0" ]);
+    t.eq(filter(world.events, (e) => e == "sing-box started"), []);
+});
+
+t.test("a configuration restored from an older release is migrated before anything else of a start", () => {
+    reset({ config_version: "1.0.5" });
+    let result = run(() => lifecycle.start());
+    t.eq(result.result, 0);
+    t.eq(world.events[0], "configuration migrated");
+    t.contains(world.events, "sing-box started");
+
+    reset({ config_version: "1.0.5", migration_fails: true });
+    result = run(() => lifecycle.start());
+    t.eq(result.result, 1);
+    t.eq(filter(world.events, (e) => e == "config checked" || e == "sing-box started"), [],
+        "a configuration it could not migrate is never validated or run");
+});
+
+t.test("a start on a router with IPv6 off says that only IPv4 is routed", () => {
+    reset({ ipv6_off: true });
+    t.eq(run(() => lifecycle.start()).result, 0);
+    t.eq(world.logs, [ "[info] Starting NexRoute", "[info] IPv6 is off on the router; only IPv4 traffic is routed", "[info] NexRoute started" ]);
+});
+
+t.test("a start of a running NexRoute does nothing", () => {
+    running();
+    let result = run(() => lifecycle.start());
+    t.eq([ result.result, world.events ], [ 0, [] ]);
+    t.contains(world.logs, "[info] NexRoute is already running");
+});
+
+t.test("a start with nothing to run warns once, runs nothing and succeeds", () => {
+    reset({ nothing_to_run: true });
+    let result = run(() => lifecycle.start());
+    t.eq(result.result, 0);
+    t.eq(world.logs, [ "[info] Starting NexRoute", NOTHING_TO_RUN ]);
+    t.eq(filter(world.events, (e) => e == "config checked" || e == "sing-box started" || e == "nft applied"), []);
+    t.eq([ result.stdout, result.stderr ], [ "", "" ]);
+});
+
+t.test("a start with nothing to run takes down what an earlier run left", () => {
+    running({ nothing_to_run: true, capture: false });
+    t.eq(run(() => lifecycle.start()).result, 0);
+    t.contains(world.events, "nft table deleted");
+    t.contains(world.events, "sing-box stopped");
+    t.eq(filter(world.events, (e) => e == "sing-box started"), []);
+});
+
+t.test("a stopped NexRoute with nothing to run is not started by a reload", () => {
+    reset({ nothing_to_run: true });
+    let result = run(() => lifecycle.reload("interface_up:wwan"));
+    t.eq(result.result, 0);
+    t.eq(world.logs, [ "[info] Reapplying configuration: interface 'wwan' came up", NOTHING_TO_RUN ]);
+    t.eq(filter(world.events, (e) => e == "sing-box started"), []);
+});
+
+t.test("a start that fails before sing-box ran stops no sing-box service, which procd does not hold", () => {
+    reset({ config_fails: true });
+    t.eq(run(() => lifecycle.start()).result, 1);
+    t.eq(filter(world.events, (e) => e == "sing-box stopped"), []);
+});
+
+t.test("a configuration the validator refuses stops a start before anything runs, and says why on stderr", () => {
+    reset({ invalid: true });
+    let result = run(() => lifecycle.start());
+    t.eq(result.result, 1);
+    t.eq(filter(world.events, (e) => e == "sing-box started" || e == "nft applied"), []);
+    t.ok(!world.orphans_removed, "a refused configuration loses nothing");
+    t.eq(result.stderr, "Section 'x' is broken. Aborted.\n", "the refusal is said once");
+    t.eq(result.stdout, "");
+});
+
+t.test("a start that fails after sing-box came up takes everything down again", () => {
+    reset({ nft_fails: true });
+    let result = run(() => lifecycle.start());
+    t.eq(result.result, 1);
+    t.eq(world.logs, [ "[info] Starting NexRoute", "[error] nft refused the ruleset: Error: broken" ],
+        "the reason, once, and nothing about the cleanup behind it");
+    t.contains(world.events, "sing-box stopped");
+    t.contains(world.events, "firewall closed");
+    t.eq(world.pid, 0);
+});
+
+t.test("a start whose Clash API address is taken stops before sing-box, and kills nothing", () => {
+    reset({ netstat: "tcp 0 0 0.0.0.0:9090 0.0.0.0:* LISTEN\n" });
+    let config = world.dir + "/config.json";
+    fs.writefile(config, "{\"experimental\":{\"clash_api\":{\"external_controller\":\"192.168.1.1:9090\"}}}");
+    require("fixture").seed({ settings: { config_path: config } });
+    let result = run(() => lifecycle.start());
+    t.eq(result.result, 1);
+    t.contains(world.logs, "[error] Clash API address 192.168.1.1:9090 is already in use by another process");
+    t.eq(filter(world.events, (e) => e == "sing-box started"), []);
+});
+
+t.test("a start refuses to run a second sing-box", () => {
+    reset({ stray_sing_box: true });
+    let result = run(() => lifecycle.start());
+    t.eq(result.result, 1);
+    t.eq(filter(world.events, (e) => e == "sing-box started"), []);
+    t.contains(result.stderr, "Another sing-box process is running outside NexRoute; stop it before starting NexRoute");
+});
+
+t.test("each failed step of a start names itself in the log as an error", () => {
+    for (let failure in [
+        [ { bridge_fails: true }, "Failed to disable bridge netfilter for transparent proxying" ],
+        [ { watcher_fails: true }, "Failed to start the sing-box crash watcher" ],
+        [ { ruleset_fails: true }, "Failed to start the rule-set sync worker" ],
+        [ { requirements_fail: true }, "requirements" ],
+        [ { invalid: true }, "Section 'x' is broken. Aborted." ]
+    ]) {
+        reset(failure[0]);
+        let result = run(() => lifecycle.start());
+        t.eq(result.result, 1, failure[1]);
+        t.eq(failures_logged(), [ "[error] " + failure[1] ], failure[1]);
+    }
+});
+
+t.test("a reload with nothing changed touches nothing", () => {
+    let result = reloaded();
+    t.eq(result.result, 0);
+    t.eq(world.events, [ "firewall opened", "config written" ]);
+    t.contains(world.logs, "[info] Configuration already applied; nothing changed");
+});
+
+t.test("a changed sing-box configuration is reloaded with the capture paused until the core is ready again, and the worker kept", () => {
+    let result = reloaded({ config_changed: true });
+    t.eq(result.result, 0);
+    t.eq(world.events, [ "firewall opened", "config written", "capture paused", "sing-box reloaded", "reloaded with the capture paused",
+        "capture resumed" ]);
+    t.contains(world.logs, "[info] Configuration applied");
+    t.ok(world.slept > 0, "the reload waited out its window");
+});
+
+t.test("a change to the providers a section reads alone starts the rule-set worker again, and is applied", () => {
+    let result = reloaded({ worker_stale: true });
+    t.eq(result.result, 0);
+    t.eq(world.events, [ "firewall opened", "config written", "rule-set worker started" ]);
+    t.contains(world.logs, "[info] Configuration applied");
+});
+
+t.test("a changed table is rebuilt with the rule-set worker stopped around it, and sing-box is left alone", () => {
+    let result = reloaded({ script: CHANGED_TABLE });
+    t.eq(result.result, 0);
+    t.eq(world.events, [ "firewall opened", "config written", "rule-set worker stopped", "nft applied", "rule-set worker started" ]);
+    t.eq(world.logs, [ "[info] Applying configuration", "[info] Configuration applied" ]);
+});
+
+t.test("a reload routes the devices the new configuration binds before the core reads it", () => {
+    let result = reloaded({ config_changed: true, bound: [ "eth1", "wwan0" ], bound_rules: [ "eth1", "gone0" ] });
+    t.eq(result.result, 0);
+    t.eq(world.events, [ "firewall opened", "config written", "bound to eth1 wwan0", "capture paused", "sing-box reloaded",
+        "reloaded with the capture paused", "capture resumed" ]);
+
+    result = reloaded({ bound: [ "wwan0" ], bound_rules: [ "wwan0" ] });
+    t.eq(world.events, [ "firewall opened", "config written", "bound to wwan0" ], "an unchanged configuration has them checked");
+    t.contains(world.logs, "[info] Configuration already applied; nothing changed");
+
+    result = reloaded({ config_changed: true, bound: [ "wwan0" ], bound_rules_fail: true });
+    t.eq(result.result, 1);
+    t.eq(failures_logged(), [ "[error] Failed to add the IPv4 routing rule of interface wwan0" ]);
+    t.eq(world.logs[length(world.logs) - 1], "[warn] Configuration not applied; NexRoute is stopped");
+    t.eq(filter(world.events, (e) => e == "sing-box reloaded"), []);
+});
+
+t.test("a configuration refused while it is generated leaves the running runtime and its table alone, and is said once", () => {
+    let result = reloaded({ config_fails: true, config_changed: true, script: CHANGED_TABLE });
+    t.eq(result.result, 1);
+    t.eq(world.events, [ "firewall opened", "config written" ]);
+    t.eq(fs.readfile(lifecycle.paths.applied_nft), "table inet NexRouteTable\n", "the table applied last is still the live one");
+    t.eq(failures_logged(), [ "[error] Failed to generate sing-box configuration: broken" ]);
+    t.eq(result.stderr, "Failed to generate sing-box configuration: broken\n");
+    t.eq(world.logs[length(world.logs) - 1], "[warn] Configuration not applied; NexRoute keeps running the previous one");
+});
+
+t.test("a table that cannot be built is said in one line and touches nothing", () => {
+    let result = reloaded({ build_fails: true, config_changed: true });
+    t.eq(result.result, 1);
+    t.eq(world.events, [ "firewall opened" ]);
+    t.eq(failures_logged(), [ "[error] Failed to build the nftables rules: duplicate nft section: x" ]);
+});
+
+t.test("a reload asked for by hand reloads sing-box even when nothing changed, and keeps the worker", () => {
+    let result = reloaded({}, "");
+    t.eq(result.result, 0);
+    t.eq(world.events, [ "firewall opened", "config written", "capture paused", "sing-box reloaded", "reloaded with the capture paused", "capture resumed" ]);
+});
+
+t.test("a queued reload applies what changed without forcing sing-box", () => {
+    let result = reloaded({}, "pending");
+    t.eq(world.events, [ "firewall opened", "config written" ]);
+});
+
+t.test("each failed step of a reload after the runtime was touched names itself once and takes the runtime down", () => {
+    for (let failure in [
+        [ { pause_fails: true, config_changed: true }, "[error] Failed to pause the traffic capture before reloading sing-box", false ],
+        [ { reload_fails: true, config_changed: true }, "[error] Failed to reload sing-box", true ],
+        [ { resume_fails: true, config_changed: true }, "[error] Failed to resume the traffic capture after reloading sing-box", true ],
+        [ { nft_fails: true, script: CHANGED_TABLE }, "[error] nft refused the ruleset: Error: broken", false ],
+        [ { ruleset_fails: true, worker_stale: true, config_changed: true }, "[error] Failed to start the rule-set sync worker", true ]
+    ]) {
+        let result = reloaded(failure[0]);
+        t.eq(result.result, 1, failure[1]);
+        t.eq(failures_logged(), [ failure[1] ], failure[1]);
+        t.contains(result.stderr, substr(failure[1], 8));
+        t.eq(world.logs[length(world.logs) - 1], "[warn] Configuration not applied; NexRoute is stopped", failure[1]);
+        t.contains(world.events, "sing-box stopped", failure[1]);
+        t.eq(index(world.events, "sing-box reloaded") >= 0, failure[2], failure[1] + ": whether sing-box was signalled");
+    }
+});
+
+t.test("a core that does not come back after its reload stops the runtime", () => {
+    let result = reloaded({ config_changed: true, reload_never_ready: true });
+    t.eq(result.result, 1);
+    t.contains(world.logs, "[error] sing-box did not become ready after it was reloaded");
+    t.eq(filter(world.events, (e) => substr(e, 0, 15) == "capture resumed"), [], "the capture never resumes on a dead core");
+});
+
+t.test("a reload of a runtime that is not complete restarts it", () => {
+    running();
+    world.network = false;
+    let result = run(() => lifecycle.reload("on_config_change"));
+    t.eq(result.result, 0);
+    t.eq(world.logs, [ "[info] Applying configuration", "[info] NexRoute is not fully running; restarting it", "[info] Configuration applied" ]);
+    t.ok(index(world.events, "sing-box stopped") < index(world.events, "sing-box started"));
+    t.contains(world.events, "nft applied");
+});
+
+t.test("a configuration changed while a reload ran queues another one", () => {
+    running({ config_changed: true });
+    runtime.write_config = (checked) => {
+        fs.writefile(lifecycle.paths.config, "config nexroute changed\n");
+        return false;
+    };
+    run(() => lifecycle.reload("on_config_change"));
+    t.matches(fs.readfile(lifecycle.paths.pending_reload), /^reason=config_changed_during_reload\n/);
+});
+
+t.test("a stop marks itself planned, closes the ports and takes everything down", () => {
+    running();
+    let result = run(() => lifecycle.stop());
+    t.eq(result.result, 0);
+    t.eq(world.events, [ "firewall closed", "watcher stopped", "rule-set worker stopped", "nft table deleted", "sing-box stopped" ]);
+    t.ok(fs.stat(lifecycle.paths.planned_stop) != null);
+    t.ok(fs.stat(lifecycle.paths.applied_nft) == null, "no table is recorded once it is gone");
+});
+
+t.test("a core without its init script already counts as stopped, and a core that refuses to stop fails the stop", () => {
+    running();
+    world.pid = 0;
+    fs.unlink(lifecycle.paths.sing_box_init);
+    t.eq(run(() => lifecycle.stop()).result, 0);
+
+    running();
+    fs.chmod(lifecycle.paths.sing_box_init, 0644);
+    world.pid = 0;
+    t.eq(run(() => lifecycle.stop()).result, 0, "an init script that cannot run");
+
+    running();
+    let dir = world.dir;
+    world.pid = 0;
+    stub.commands([ [ dir + "/sing-box stop", { status: 2 } ], [ "pgrep", { status: 1 } ], [ () => true, {} ] ]);
+    let status = lifecycle.stop();
+    finish();
+    t.eq(status, 1);
+});
+
+t.test("a core that refuses to stop is named in the log as an error", () => {
+    running({ stop_fails: true });
+    let result = run(() => lifecycle.stop());
+    t.eq(result.result, 1);
+    t.contains(world.logs, "[error] Failed to stop sing-box");
+    t.contains(world.logs, "[error] sing-box is still running after it was stopped");
+});
+
+t.test("a stop whose table cannot be removed fails", () => {
+    running({ table_delete_fails: true });
+    let result = run(() => lifecycle.stop());
+    t.eq(result.result, 1);
+    t.contains(result.stderr, "Failed to remove the NexRoute nftables table");
+});
+
+t.test("a crash cleanup leaves a planned stop and a running runtime alone, and takes a dead one down", () => {
+    running();
+    world.pid = 0;
+    world.ports = false;
+    fs.writefile(lifecycle.paths.planned_stop, "1\n");
+    let result = run(() => lifecycle.crash_cleanup("137"));
+    t.eq([ result.result, world.events ], [ 0, [] ], "a stop NexRoute made itself");
+
+    running();
+    t.eq([ run(() => lifecycle.crash_cleanup("137")).result, world.events ], [ 0, [] ], "a runtime that recovered");
+
+    running();
+    world.pid = 0;
+    world.ports = false;
+    t.eq(run(() => lifecycle.crash_cleanup("137")).result, 0);
+    t.contains(world.logs, "[error] sing-box stopped after repeated crashes (exit code 137); NexRoute is stopped");
+    t.contains(world.events, "nft table deleted");
+    t.contains(world.events, "firewall closed");
+    t.eq(length(filter(world.events, (e) => e == "watcher stopped")), 1, "the watcher runs the cleanup and is stopped once it finished");
+});
+
+function crashed(options) {
+    running(options);
+    world.pid = 0;
+    world.ports = false;
+}
+
+t.test("a core procd is about to respawn pauses the capture until the new one listens", () => {
+    crashed();
+    t.eq(run(() => lifecycle.crash_pause()).result, 0);
+    t.eq(world.events, [ "capture paused" ]);
+    t.contains(world.logs, "[warn] sing-box exited unexpectedly; the capture is paused until procd restarts it");
+
+    running({ capture: false });
+    t.eq(run(() => lifecycle.crash_resume()).result, 0);
+    t.eq(world.events, [ "capture resumed" ], "resumed only once the respawned core listens");
+    t.contains(world.logs, "[info] sing-box restarted; traffic capture resumed");
+});
+
+t.test("the crash resume waits for a core procd has forked but not yet run", () => {
+    running({ capture: false, forked: true });
+    world.on_sleep = () => { world.forked = false; };
+    t.eq(run(() => lifecycle.crash_resume()).result, 0);
+    t.eq(world.events, [ "capture resumed" ]);
+
+    running({ capture: false, forked: true });
+    t.eq(run(() => lifecycle.crash_resume()).result, 0);
+    t.eq(world.events, [], "a child that never becomes sing-box");
+    t.ok(world.slept < 10, "is given up after a few looks");
+});
+
+t.test("the crash pause says so when the kernel killed the core for memory", () => {
+    let oom = (pid) => "[2093230.465149] Out of memory: Killed process " + pid + " (sing-box) total-vm:1386056kB, anon-rss:79772kB, file-rss:0kB\n";
+    crashed({ kernel_log: oom(17203) + "[2093231.000000] br-lan: port 1(lan2) entered disabled state\n" + oom(8632) });
+    run(() => lifecycle.crash_pause("8632"));
+    t.contains(world.logs, "[warn] The router ran out of memory and the kernel killed sing-box; the capture is paused until procd restarts it");
+
+    crashed({ kernel_log: oom(8632) + oom(17203) });
+    run(() => lifecycle.crash_pause("8632"));
+    t.contains(world.logs, "[warn] sing-box exited unexpectedly; the capture is paused until procd restarts it",
+        "an older kill of an earlier process with the same pid");
+
+    crashed({ kernel_log: oom(8632) });
+    run(() => lifecycle.crash_pause(""));
+    t.contains(world.logs, "[warn] sing-box exited unexpectedly; the capture is paused until procd restarts it", "a watcher that saw no core");
+});
+
+t.test("the crash pause leaves alone what a lifecycle action or a live core owns", () => {
+    crashed();
+    fs.writefile(lifecycle.paths.planned_stop, "1\n");
+    run(() => lifecycle.crash_pause());
+    t.eq(world.events, [], "a stop NexRoute made itself");
+
+    crashed();
+    fs.mkdir(lifecycle.paths.lock);
+    run(() => lifecycle.crash_pause());
+    t.eq(world.events, [], "an action holding the lock");
+
+    running();
+    run(() => lifecycle.crash_pause());
+    t.eq(world.events, [], "a core that is already back");
+
+    crashed();
+    world.network = false;
+    run(() => lifecycle.crash_pause());
+    t.eq(world.events, [], "no table to pause");
+
+    running({ capture: false });
+    world.network = false;
+    run(() => lifecycle.crash_resume());
+    t.eq(world.events, [], "a table the cleanup removed is not created again");
+
+    running();
+    run(() => lifecycle.crash_resume());
+    t.eq(world.events, [], "a capture that is not paused");
+});
+
+t.test("the routing a network restart took is put back under a running core and its table", () => {
+    running({ routing_lost: true, bound: [ "wwan0" ] });
+    let result = run(() => lifecycle.restore_routing());
+    t.eq([ result.result, world.events ], [ true, [ "routing restored", "bound to wwan0" ] ]);
+    t.eq(world.logs, [ "[info] The WAN came up without NexRoute's routing; restored it" ]);
+
+    running({ routing_lost: true, routing_fails: true });
+    result = run(() => lifecycle.restore_routing());
+    t.eq(result.result, false);
+    t.eq(failures_logged(), [ "[error] Failed to add the IPv4 TProxy routing rule" ]);
+});
+
+t.test("restoring the routing leaves alone what a stop, an action or a crash owns, and a routing in place", () => {
+    running({ routing_lost: true });
+    fs.writefile(lifecycle.paths.planned_stop, "1\n");
+    t.eq([ run(() => lifecycle.restore_routing()).result, world.events ], [ false, [] ], "a stop NexRoute made itself");
+
+    running({ routing_lost: true });
+    fs.mkdir(lifecycle.paths.lock);
+    t.eq([ run(() => lifecycle.restore_routing()).result, world.events ], [ false, [] ], "an action holding the lock");
+
+    crashed({ routing_lost: true });
+    t.eq([ run(() => lifecycle.restore_routing()).result, world.events ], [ false, [] ], "a core procd is bringing back");
+
+    running({ routing_lost: true });
+    world.network = false;
+    t.eq([ run(() => lifecycle.restore_routing()).result, world.events ], [ false, [] ], "no table");
+
+    running();
+    t.eq([ run(() => lifecycle.restore_routing()).result, world.events, world.logs ], [ false, [], [] ], "nothing lost");
+});
+
+t.test("a start clears the planned stop, so a later crash is cleaned up", () => {
+    reset();
+    fs.writefile(lifecycle.paths.planned_stop, "1\n");
+    run(() => lifecycle.start());
+    t.ok(fs.stat(lifecycle.paths.planned_stop) == null);
+});
+
+function waited(options, window, hold) {
+    reset(options);
+    let status = lifecycle.wait_ready(window, hold, false);
+    finish();
+    return { status, slept: world.slept };
+}
+
+t.test("the readiness wait sits out its window and needs the hold at the end of it", () => {
+    let ready = { pid: 4242, ports: true };
+    t.eq(waited(ready, 2, 2), { status: true, slept: 2 });
+    t.eq(waited(ready, 8, 2), { status: true, slept: 8 }, "ready the whole time still waits the window out");
+
+    let rebinding = 0;
+    t.eq(waited({ pid: 4242, ports: false, on_sleep: () => { world.ports = ++rebinding >= 3; } }, 2, 2), { status: true, slept: 5 },
+        "readiness that comes back after the window still has to hold");
+
+    let late = 0;
+    t.eq(waited({ pid: 0, on_sleep: () => { if (++late == 2) { world.pid = 4242; world.ports = true; } } }, 8, 2).status, true,
+        "a process procd forks after answering is waited for");
+    t.eq(waited({ pid: 0 }, 2, 2), { status: false, slept: 2 }, "no process by the end of the window is a failed start");
+
+    let replaced = 0;
+    t.eq(waited({ pid: 4242, ports: true, on_sleep: () => { if (++replaced == 1) world.ticks = 999; } }, 8, 2), { status: false, slept: 1 },
+        "a process replaced mid-wait is not the runtime that was built");
+    t.eq(waited({ pid: 4242, ports: false }, 2, 2), { status: false, slept: 300 }, "a process that never answers is given up on");
+});
+
+t.test("a start whose sing-box exits on the way up points at the core's own reason", () => {
+    reset({ on_sleep: () => { world.pid = 0; world.ports = false; } });
+    let result = run(() => lifecycle.start());
+    t.eq(result.result, 1);
+    t.eq(failures_logged(), [ "[error] sing-box exited after it was started; its own log lines above say why" ]);
+});
+
+t.test("a stop is reported from its start to its end, and a stop with nothing running says nothing", () => {
+    running();
+    run(() => lifecycle.stop());
+    t.eq(world.logs, [ "[info] Stopping NexRoute", "[info] NexRoute stopped" ]);
+
+    reset();
+    t.eq(run(() => lifecycle.stop()).result, 0);
+    t.eq(world.logs, [], "the stop of an upgrade after the one of the installer");
+});
+
+t.test("a forced reload says what set it off", () => {
+    reloaded({}, "");
+    t.eq(world.logs[0], "[info] Reapplying configuration");
+    reloaded({}, "interface_up:wan");
+    t.eq(world.logs[0], "[info] Reapplying configuration: interface 'wan' came up");
+    t.eq(world.logs[length(world.logs) - 1], "[info] Configuration applied");
+});
+
+t.test("every action opens with a line the page knows", () => {
+    let contract = json(fs.readfile(repo.path("tests/fixtures/page_contract.json")));
+    let openings = [];
+    reset();
+    run(() => lifecycle.start());
+    push(openings, world.logs[0]);
+    running();
+    run(() => lifecycle.stop());
+    push(openings, world.logs[0]);
+    reloaded();
+    push(openings, world.logs[0]);
+    reloaded({}, "");
+    push(openings, world.logs[0]);
+    t.eq(openings, map(contract.action_openings, (opening) => "[info] " + opening));
+});
+
+t.test("autostart is the rc.d link and nothing else", () => {
+    reset();
+    finish();
+    t.eq(lifecycle.enable(), 0);
+    t.eq(fs.readlink(lifecycle.paths.rc_dir + "/S99nexroute"), "../init.d/nexroute");
+    t.eq(lifecycle.enable(), 0, "enabling twice");
+    fs.symlink("../init.d/nexroute", lifecycle.paths.rc_dir + "/K99nexroute");
+    t.eq(lifecycle.disable(), 0);
+    t.ok(fs.lstat(lifecycle.paths.rc_dir + "/S99nexroute") == null && fs.lstat(lifecycle.paths.rc_dir + "/K99nexroute") == null);
+});
+
+t.done();

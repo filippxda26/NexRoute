@@ -1,0 +1,193 @@
+name: Build packages
+
+# Run by hand (Actions, Build packages, Run workflow) from an X.Y.Z tag: it builds the release's
+# packages and drafts its GitHub release with them, install.sh, release.json, SHA256SUMS and the APK public key.
+# Publishing the draft by hand makes it the latest release, the one install.sh installs and every
+# NexRoute's update check offers.
+on:
+  workflow_dispatch:
+    inputs:
+      install_command:
+        description: "Only for a release the Components tab must not install itself: the command that installs it"
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build the release packages
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5.0.0
+
+      - name: Check the tag
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          if [ "$REF_TYPE" != tag ] || ! [[ "$REF_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::A release is built from its X.Y.Z tag: choose the tag in Use workflow from"
+            exit 1
+          fi
+
+      - name: Install build dependencies
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake curl fakeroot file gawk git libjson-c-dev openssl patch perl pkg-config tar unzip util-linux xz-utils zstd nftables
+
+      - name: Build ucode for backend tests
+        shell: bash
+        run: |
+          git clone --depth 1 --branch v0.0.20250529 https://github.com/jow-/ucode.git /tmp/ucode
+          cmake -S /tmp/ucode -B /tmp/ucode/build \
+            -DUBUS_SUPPORT=OFF \
+            -DUCI_SUPPORT=OFF \
+            -DULOOP_SUPPORT=OFF
+          cmake --build /tmp/ucode/build --parallel
+          sudo cmake --install /tmp/ucode/build
+          sudo ldconfig
+
+      - name: Validate backend and run tests
+        shell: bash
+        run: |
+          find nexroute/files/usr/lib -name '*.uc' -print0 | xargs -0 -n1 ucode -c -o /dev/null
+          find nexroute/files/usr/lib -name '*.uc' -print0 | xargs -0 -n1 ucode -S -c -o /dev/null
+          tests/run.sh
+          tests/migration-rebrand.sh
+          tests/installer-i18n.sh
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5.0.0
+        with:
+          node-version: '22'
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Install frontend dependencies
+        working-directory: fe-app-nexroute
+        run: yarn install --frozen-lockfile
+
+      - name: Test and build LuCI frontend
+        working-directory: fe-app-nexroute
+        run: |
+          yarn test --run
+          yarn build
+
+      - name: Verify ECH control is present in the release UI
+        shell: bash
+        run: |
+          grep -q 'dns_https_records_enabled' luci-app-nexroute/htdocs/luci-static/resources/view/nexroute/main.js
+
+      - name: Set up Go for native DNS
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/direct-dns/go.mod
+          cache: false
+
+      - name: Test native Direct DNS
+        working-directory: tools/direct-dns
+        run: go test -race ./...
+
+      - name: Validate native DNS nftables rules in an isolated namespace
+        working-directory: tools/direct-dns
+        env:
+          NEXROUTE_TEST_NFT: "1"
+        run: go test -count=1 -run "^TestRedirectPlanProtocolGate$" -v
+
+      - name: Build
+        env:
+          INSTALL_COMMAND: ${{ inputs.install_command }}
+          TAG: ${{ github.ref_name }}
+        run: NEXROUTE_ALL_IN_ONE=1 NEXROUTE_ALL_IN_ONE_ARCH='aarch64_cortex-a53 x86_64' ./build.sh "$TAG" "$PWD/release"
+
+      - name: Sign and verify release APKs
+        shell: bash
+        env:
+          APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$APK_SIGNING_KEY" ]]; then
+            echo "::error::Set the APK_SIGNING_KEY repository secret before building a release"
+            exit 1
+          fi
+
+          umask 077
+          signing_dir="$(mktemp -d "$RUNNER_TEMP/nexroute-signing.XXXXXX")"
+          trap 'rm -rf -- "$signing_dir"' EXIT
+          printf '%s\n' "$APK_SIGNING_KEY" > "$signing_dir/private.pem"
+          unset APK_SIGNING_KEY
+          mkdir "$signing_dir/keys"
+          openssl pkey -in "$signing_dir/private.pem" -pubout \
+            -out "$signing_dir/keys/nexroute-public.pem"
+
+          sdk_cache="${SDK_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/nexroute/openwrt-sdk}"
+          sdk_dir="${SDK_DIR:-$sdk_cache/extracted}"
+          apk="$sdk_dir/apk/staging_dir/host/bin/apk"
+          test -x "$apk"
+
+          shopt -s nullglob
+          packages=(release/*.apk)
+          if (( ${#packages[@]} == 0 )); then
+            echo "::error::No APK packages found to sign"
+            exit 1
+          fi
+
+          for package in "${packages[@]}"; do
+            "$apk" --allow-untrusted adbsign --reset-signatures \
+              --sign-key "$signing_dir/private.pem" "$package"
+            "$apk" --keys-dir "$signing_dir/keys" verify "$package"
+          done
+
+          install -m 0644 "$signing_dir/keys/nexroute-public.pem" release/nexroute-public.pem
+          (
+            cd release
+            # Recompute the manifest for the same assets after signatures change.
+            while read -r digest asset; do
+              sha256sum -- "$asset"
+            done < SHA256SUMS > SHA256SUMS.new
+            sha256sum nexroute-public.pem >> SHA256SUMS.new
+            mv SHA256SUMS.new SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+
+      - name: Upload the release files
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: release
+          path: release/*
+          retention-days: 1
+          if-no-files-found: error
+
+  release:
+    name: Draft the release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download the release files
+        uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: release
+
+      - name: Draft the release
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [ "$draft" != true ]; then
+              echo "::error::The release $TAG is published already: its files stay as they are"
+              exit 1
+            fi
+          else
+            gh release create "$TAG" --draft --verify-tag --title "$TAG" --notes ""
+          fi
+          gh release upload "$TAG" --clobber -- release/*

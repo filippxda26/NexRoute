@@ -1,0 +1,112 @@
+package main
+
+import (
+	"encoding/binary"
+	"errors"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestNativeBypassLeaseAndConflict(t *testing.T) {
+	p:=ipTestPlan(ipTestSection("direct","direct",object{"domain_suffix":"example.test"}))
+	var scripts []string
+	n:=newNativeBypass(p,func(s string)error{scripts=append(scripts,s);return nil})
+	n.start()
+	profile:=relayProfile{Inbound:clientInbound,MAC:"02:00:00:00:00:12"}
+	src:=netip.MustParseAddr("192.168.1.5")
+	q:=query("example.test",28)
+	answer:=ipTestReply(q,"2606:4700::1111")
+	if !n.install(n.before(),profile,src,q,answer,"direct"){t.Fatal("valid cross-family lease rejected")}
+	last:=scripts[len(scripts)-1]
+	if !strings.Contains(last,"nexroute_rule_direct_dns_mac6 { 02:00:00:00:00:12 . 2606:4700::1111 timeout ") {t.Fatal(last)}
+	_,ttl,_,e:=nativeAnswer(q,answer)
+	if e!=nil||ttl>=60*time.Second||ttl<time.Second{t.Fatal("DNS TTL not clamped",ttl,e)}
+	other:=query("other.test",28)
+	n.observeFallback(profile,src,other,ipTestReply(other,"2606:4700::1111"))
+	if len(n.leases)!=0 || n.install(n.before(),profile,src,q,ipTestReply(q,"2606:4700::1111"),"direct"){t.Fatal("conflicting core answer did not revoke lease")}
+	// Conflict learned before the Direct query is also a barrier.
+	n.observeFallback(profile,src,other,ipTestReply(other,"2606:4700::1001"))
+	if n.install(n.before(),profile,src,q,ipTestReply(q,"2606:4700::1001"),"direct"){t.Fatal("previous real core answer ignored")}
+	// A different client can receive its own lease.
+	profile.MAC="02:00:00:00:00:13"
+	src=netip.MustParseAddr("192.168.1.6")
+	if !n.install(n.before(),profile,src,q,ipTestReply(q,"2606:4700::1111"),"direct"){t.Fatal("client isolation lost")}
+	n.stop()
+}
+
+func TestNativeBypassTTLAndFailure(t *testing.T) {
+	p:=ipTestPlan(ipTestSection("direct","direct",object{"ip_cidr":"8.8.8.0/24","source_ip_cidr":"192.168.1.0/24"}))
+	fail:=false
+	n:=newNativeBypass(p,func(s string)error{if fail{return errors.New("nft failure")};return nil})
+	n.start()
+	profile:=relayProfile{Inbound:clientInbound,MAC:"02:00:00:00:00:12"}
+	src:=netip.MustParseAddr("192.168.1.5")
+	q:=query("example.test",1)
+	r:=ipTestReply(q,"8.8.8.8")
+	_,ttl,_,e:=nativeAnswer(q,r)
+	if e!=nil||ttl!=60*time.Second{t.Fatal(ttl,e)}
+	zero:=append([]byte(nil),r...)
+	binary.BigEndian.PutUint32(zero[len(q)+6:len(q)+10],0)
+	if n.install(n.before(),profile,src,q,zero,"direct"){t.Fatal("zero TTL installed")}
+	if n.install(n.before(),profile,src,q,ipTestReply(q,"198.18.0.1"),"direct"){t.Fatal("FakeIP installed")}
+	fail=true
+	if n.install(n.before(),profile,src,q,r,"direct")||n.active{t.Fatal("failed transaction did not disable native gate")}
+}
+
+func TestNativeBypassProviderGeneration(t *testing.T) {
+	p:=ipTestPlan(ipTestSection("direct","direct",object{"rule_set":"geo"}))
+	path:=filepath.Join(t.TempDir(),"provider")
+	if e:=os.WriteFile(path,[]byte("first"),0600);e!=nil{t.Fatal(e)}
+	p.CoreSets=map[string]string{"geo":path}
+	n:=newNativeBypass(p,func(string)error{return nil})
+	n.start()
+	old:=n.before()
+	profile:=relayProfile{Inbound:systemInbound}
+	src:=netip.MustParseAddr("127.0.0.1")
+	q:=query("example.test",1)
+	if !n.install(old,profile,src,q,ipTestReply(q,"8.8.8.8"),"direct"){t.Fatal("lease rejected")}
+	if e:=os.WriteFile(path,[]byte("changed size"),0600);e!=nil{t.Fatal(e)}
+	n.checkGeneration()
+	if len(n.leases)!=0||n.before()==old{t.Fatal("provider change did not invalidate leases")}
+	if n.install(old,profile,src,q,ipTestReply(q,"8.8.8.8"),"direct"){t.Fatal("stale generation accepted")}
+}
+
+
+func TestNativeBypassOnlyOptedInSection(t *testing.T) {
+	legacy:=ipTestSection("legacy","direct",object{"domain":"legacy.test"})
+	legacy.Enabled=false
+	legacy.DNS=[]object{{"domain":"legacy.test","action":"route","server":"dnsmasq-server"}}
+	selected:=ipTestSection("selected","direct",object{"domain":"selected.test"})
+	p:=ipTestPlan(legacy,selected)
+	p.Rules=[]object{{"__native_direct":true,"domain":"legacy.test","action":"route","server":"dnsmasq-server"}}
+	pol,e:=makePolicy(p)
+	if e!=nil{t.Fatal(e)}
+	n:=newNativeBypass(p,func(string)error{return nil})
+	n.start()
+	pol.native=n
+	m:=ipTestMatcher(t,p)
+	check:=func(r ipMatchRequest)ipMatchResult{r.Version=ipmatchProtocol;return m.decision(r)}
+	profile:=relayProfile{Inbound:systemInbound}
+	src:=netip.MustParseAddr("127.0.0.1")
+	for _,name:=range []string{"legacy.test","selected.test","unmatched.test"}{
+		q:=query(name,1)
+		ip:="8.8.4.4"
+		if name=="selected.test"{ip="8.8.8.8"}
+		resolve:=func(time.Duration)([]byte,error){return ipTestReply(q,ip),nil}
+		fallback:=func()([]byte,error){return ipTestReply(q,"198.18.0.1"),nil}
+		r,e:=pol.forwardWith(profile,"udp",src,q,resolve,fallback,check)
+		if e!=nil{t.Fatal(e)}
+		ips,e:=ipAnswerIPs(q,r)
+		if e!=nil||len(ips)!=1{t.Fatal(ips,e)}
+		want:=ip
+		if name=="unmatched.test"{want="198.18.0.1"}
+		if ips[0].String()!=want{t.Fatal(name,ips)}
+		if name=="legacy.test"&&len(n.leases)!=0{t.Fatal("legacy DNS-only section changed transport")}
+	}
+	if len(n.leases)!=1{t.Fatal("unexpected leases",n.leases)}
+	for _,l:=range n.leases{if !strings.Contains(l.set,"_selected_"){t.Fatal(l)}}
+}

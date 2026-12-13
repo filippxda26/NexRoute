@@ -1,0 +1,10 @@
+.idea
+fe-app-nexroute/node_modules
+fe-app-nexroute/.yarn/
+fe-app-nexroute/.env
+.DS_Store
+
+dist/
+docs/node_modules
+docs/.vitepress/cache
+docs/.vitepress/dist

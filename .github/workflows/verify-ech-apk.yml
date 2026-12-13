@@ -1,0 +1,210 @@
+name: Verify APK packages
+
+# Test builds only. Does not create a tag or a GitHub Release.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'nexroute/**'
+      - 'fe-app-nexroute/**'
+      - 'luci-app-nexroute/**'
+      - 'tests/**'
+      - 'tools/direct-dns/**'
+      - 'nexroute-direct-dns-ipmatch/**'
+      - 'build.sh'
+      - 'install.sh'
+      - '.github/workflows/verify-ech-apk.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'nexroute/**'
+      - 'fe-app-nexroute/**'
+      - 'luci-app-nexroute/**'
+      - 'tests/**'
+      - 'tools/direct-dns/**'
+      - 'nexroute-direct-dns-ipmatch/**'
+      - 'build.sh'
+      - '.github/workflows/verify-ech-apk.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Test and build OpenWrt 25.12.5 APK packages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v5.0.0
+
+      - name: Install build dependencies
+        shell: bash
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo apt-get update
+          sudo apt-get install -y build-essential cmake curl fakeroot file gawk git libjson-c-dev openssl patch perl pkg-config tar unzip util-linux xz-utils zstd nftables
+
+      - name: Build ucode for backend tests
+        shell: bash
+        run: |
+          git clone --depth 1 --branch v0.0.20250529 https://github.com/jow-/ucode.git /tmp/ucode
+          cmake -S /tmp/ucode -B /tmp/ucode/build \
+            -DUBUS_SUPPORT=OFF \
+            -DUCI_SUPPORT=OFF \
+            -DULOOP_SUPPORT=OFF
+          cmake --build /tmp/ucode/build --parallel
+          sudo cmake --install /tmp/ucode/build
+          sudo ldconfig
+
+      - name: Validate ucode and run backend tests
+        shell: bash
+        run: |
+          find nexroute/files/usr/lib -name '*.uc' -print0 | xargs -0 -n1 ucode -c -o /dev/null
+          find nexroute/files/usr/lib -name '*.uc' -print0 | xargs -0 -n1 ucode -S -c -o /dev/null
+          tests/run.sh
+          tests/migration-rebrand.sh
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5.0.0
+        with:
+          node-version: '22'
+
+      - name: Enable Corepack
+        run: corepack enable
+
+      - name: Install frontend dependencies
+        working-directory: fe-app-nexroute
+        run: yarn install --frozen-lockfile
+
+      - name: Test and regenerate LuCI frontend
+        working-directory: fe-app-nexroute
+        run: |
+          yarn test --run
+          yarn build
+
+      - name: Check ECH setting is in the compiled LuCI bundle
+        shell: bash
+        run: |
+          grep -q 'dns_https_records_enabled' luci-app-nexroute/htdocs/luci-static/resources/view/nexroute/main.js
+
+      - name: Set up Go for native DNS
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: tools/direct-dns/go.mod
+          cache: false
+
+      - name: Test native Direct DNS
+        working-directory: tools/direct-dns
+        run: go test -race ./...
+
+      - name: Validate native DNS nftables rules in an isolated namespace
+        working-directory: tools/direct-dns
+        env:
+          NEXROUTE_TEST_NFT: "1"
+        run: go test -count=1 -run "^TestRedirectPlanProtocolGate$" -v
+
+      - name: Build test packages
+        shell: bash
+        run: |
+          # Test-only version; no release is published by this workflow.
+          NEXROUTE_ALL_IN_ONE=1 NEXROUTE_ALL_IN_ONE_ARCH='aarch64_cortex-a53 x86_64' ./build.sh 2.1.8 "$PWD/test-release"
+
+      # Use the release key only for trusted main builds, never pull requests.
+      - name: Sign and verify test APKs
+        if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+        shell: bash
+        env:
+          APK_SIGNING_KEY: ${{ secrets.APK_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$APK_SIGNING_KEY" ]]; then
+            echo "::error::Set the APK_SIGNING_KEY repository secret before signing test APKs"
+            exit 1
+          fi
+
+          umask 077
+          signing_dir="$(mktemp -d "$RUNNER_TEMP/nexroute-signing.XXXXXX")"
+          trap 'rm -rf -- "$signing_dir"' EXIT
+          printf '%s\n' "$APK_SIGNING_KEY" > "$signing_dir/private.pem"
+          unset APK_SIGNING_KEY
+          mkdir "$signing_dir/keys"
+          openssl pkey -in "$signing_dir/private.pem" -pubout \
+            -out "$signing_dir/keys/nexroute-public.pem"
+
+          sdk_cache="${SDK_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/nexroute/openwrt-sdk}"
+          sdk_dir="${SDK_DIR:-$sdk_cache/extracted}"
+          apk="$sdk_dir/apk/staging_dir/host/bin/apk"
+          test -x "$apk"
+
+          shopt -s nullglob
+          packages=(test-release/*.apk)
+          if (( ${#packages[@]} == 0 )); then
+            echo "::error::No APK packages found to sign"
+            exit 1
+          fi
+
+          for package in "${packages[@]}"; do
+            "$apk" --allow-untrusted adbsign --reset-signatures \
+              --sign-key "$signing_dir/private.pem" "$package"
+            "$apk" --keys-dir "$signing_dir/keys" verify "$package"
+          done
+
+          install -m 0644 "$signing_dir/keys/nexroute-public.pem" test-release/nexroute-public.pem
+          (
+            cd test-release
+            # Recompute the manifest for the same assets after signatures change.
+            while read -r digest asset; do
+              sha256sum -- "$asset"
+            done < SHA256SUMS > SHA256SUMS.new
+            sha256sum nexroute-public.pem >> SHA256SUMS.new
+            mv SHA256SUMS.new SHA256SUMS
+            sha256sum -c SHA256SUMS
+          )
+
+      - name: Verify APK files and checksums
+        shell: bash
+        run: |
+          test -s test-release/nexroute_2.1.8_aarch64_cortex-a53.apk
+          test -s test-release/nexroute_2.1.8_x86_64.apk
+          test -z "$(find test-release -maxdepth 1 -name 'nexroute-direct-dns-ipmatch_*.apk' -print -quit)"
+          test -s test-release/nexroute_2.1.8_all.apk
+          test -s test-release/luci-app-nexroute_2.1.8_all.apk
+          test -s test-release/luci-i18n-nexroute-ru_2.1.8_all.apk
+          (
+            cd test-release
+            sha256sum nexroute_2.1.8_aarch64_cortex-a53.apk nexroute_2.1.8_x86_64.apk > APK-SHA256SUMS
+            if [[ -f nexroute-public.pem ]]; then
+              sha256sum nexroute-public.pem >> APK-SHA256SUMS
+            fi
+            sha256sum -c SHA256SUMS
+            sha256sum -c APK-SHA256SUMS
+            sha256sum -c DIRECT-DNS-SHA256SUMS
+          )
+
+      - name: Upload generated LuCI bundle for review
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: generated-luci-bundle
+          path: luci-app-nexroute/htdocs/luci-static/resources/view/nexroute/main.js
+          retention-days: 7
+          if-no-files-found: error
+
+      - name: Upload test APKs
+        uses: actions/upload-artifact@v4.6.2
+        with:
+          name: nexroute-2.1.8-apk-openwrt-25.12.5${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && '-signed' || '-unsigned' }}
+          path: |
+            test-release/nexroute_2.1.8_aarch64_cortex-a53.apk
+            test-release/nexroute_2.1.8_x86_64.apk
+            test-release/APK-SHA256SUMS
+            test-release/nexroute-public.pem
+          retention-days: 7
+          if-no-files-found: error
