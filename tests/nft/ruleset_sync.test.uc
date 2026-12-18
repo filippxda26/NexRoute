@@ -379,4 +379,18 @@ t.test("without a table section fed by a provider the worker is stopped and not 
     stub.restore();
 });
 
+t.test("a transient nft error retries the same provider digest after backoff", () => {
+    let section = { ".name": "retry_direct", action: "direct", rule_set_with_subnets: [ ALPHA ] };
+    let value = snapshot({ [ALPHA]: provider(1, { ipv4: [ "185.73.192.0/22" ] }) });
+    seed([ section ]);
+    t.eq(run(() => sync.sync(value, [ section ], 100), 137).written, 0);
+    t.eq(length(transactions), 1);
+    t.eq(run(() => sync.sync(value, [ section ], 159)).written, 0);
+    t.eq(length(transactions), 0);
+    t.eq(run(() => sync.sync(value, [ section ], 160)).written, 1);
+    t.eq(elements(transactions[0], "nexroute_rule_retry_direct_subnets"), [ "185.73.192.0/22" ]);
+    t.eq(run(() => sync.sync(value, [ section ], 220)).written, 0);
+    t.eq(length(transactions), 0);
+});
+
 t.done();

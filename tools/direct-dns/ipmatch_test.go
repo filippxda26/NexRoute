@@ -326,3 +326,28 @@ func TestIPMatchCNAMEChain(t *testing.T) {
 	bad[len(q)+12+len(alias)+1]='x'
 	if _,e:=ipAnswerIPs(q,bad);e==nil{t.Fatal("unrelated owner accepted")}
 }
+
+
+func TestIPMatchRetriesUnchangedFailedDecode(t *testing.T) {
+	dir:=t.TempDir()
+	path:=filepath.Join(dir,"provider.srs")
+	helper:=filepath.Join(dir,"sing-box")
+	if err:=os.WriteFile(path,[]byte("SRS-test"),0600);err!=nil{t.Fatal(err)}
+	if err:=os.WriteFile(helper,[]byte("#!/bin/sh\nexit 1\n"),0700);err!=nil{t.Fatal(err)}
+	t.Setenv("PATH",dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	p:=ipTestPlan(ipTestSection("direct","direct",object{"rule_set":"geo"}))
+	p.CoreSets=map[string]string{"geo":path}
+	m:=ipTestMatcher(t,p)
+	refresh:=func(){m.refresh(context.Background(),dir)}
+	req:=ipTestRequest("example.test",1,"185.73.193.68")
+	refresh()
+	failed:=m.sets.Load().sets["geo"]
+	if failed.valid||failed.retryAt.IsZero()||m.decision(req).Direct{t.Fatal("failed provider accepted")}
+	if err:=os.WriteFile(helper,[]byte("#!/bin/sh\nprintf '%s' '{\"version\":5,\"rules\":[{\"ip_cidr\":[\"185.73.192.0/22\"]}]}' > \"$4\"\n"),0700);err!=nil{t.Fatal(err)}
+	refresh()
+	if m.decision(req).Direct||!m.sets.Load().sets["geo"].retryAt.Equal(failed.retryAt){t.Fatal("retry backoff ignored")}
+	failed.retryAt=time.Now().Add(-time.Second)
+	m.sets.Store(&ipSetSnapshot{sets:map[string]ipSet{"geo":failed}})
+	refresh()
+	if !m.decision(req).Direct{t.Fatal("unchanged provider did not recover")}
+}

@@ -153,3 +153,27 @@ printf '%s' '{"version":5,"rules":[{"domain_suffix":"decoded.example"}]}' > "$4"
 		t.Fatalf("SRS decode failed: %v, %v", d, err)
 	}
 }
+
+
+func TestCoreCacheRetriesUnchangedFailedDecode(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "provider.srs")
+	helper := filepath.Join(dir, "sing-box")
+	if err := os.WriteFile(path, []byte("SRS-test"), 0600); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\nexit 1\n"), 0700); err != nil { t.Fatal(err) }
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	p, err := makePolicy(relayPlan{CoreSets:map[string]string{"geo":path}})
+	if err != nil { t.Fatal(err) }
+	states := map[string]coreSetState{}
+	refresh := func() { t.Helper(); if err:=p.refreshCoreSets(context.Background(),dir,states);err!=nil{t.Fatal(err)} }
+	refresh()
+	failed:=states["geo"]
+	if failed.valid || failed.retryAt.IsZero(){t.Fatal("failed decode not deferred")}
+	if err:=os.WriteFile(helper,[]byte("#!/bin/sh\nprintf '%s' '{\"version\":5,\"rules\":[{\"domain\":\"recovered.example\"}]}' > \"$4\"\n"),0700);err!=nil{t.Fatal(err)}
+	refresh()
+	if states["geo"].valid || !states["geo"].retryAt.Equal(failed.retryAt){t.Fatal("retry backoff ignored")}
+	failed.retryAt=time.Now().Add(-time.Second)
+	states["geo"]=failed
+	refresh()
+	if !states["geo"].valid || len(states["geo"].data.Domain)!=1 || states["geo"].data.Domain[0]!="recovered.example"{t.Fatal("unchanged cache did not recover")}
+}

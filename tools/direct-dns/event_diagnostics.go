@@ -38,6 +38,8 @@ func (d *eventDiagnostics) submit(e diagnosticEvent) {
 func (d *eventDiagnostics) observeDNS(profile relayProfile, network string, peer netip.AddrPort, msg, response []byte, err error) {
 	kind := ""
 	switch {
+	case errors.Is(err, errDNSOverload):
+		return // separately counted by admission; never probe external DNS for overload
 	case errors.Is(err, errMalformedDNSPacket):
 		kind = "malformed"
 	case err != nil:

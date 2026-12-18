@@ -626,4 +626,18 @@ t.test("device-wide and port-only Direct do not mark arbitrary destinations", ()
         t.ok(index(line, "_dns") >= 0 || index(line, "@nexroute_rule_destination_subnets") >= 0, line);
 });
 
+t.test("existing Direct and core TCP/UDP flows are not reclassified on DNS lease changes", () => {
+    let lines = script_lines({ section: [
+        { ".name": "ru", action: "direct", direct_ipmatch: "1", destinations: "185.73.192.0/22 ozon.ru" },
+        { ".name": "vpn", action: "connection", destinations: "0.0.0.0/0" }
+    ] });
+    for (let pair in [ [ "mangle", "priority_rules", "0x04000000", "iifname @nexroute_interfaces " ],
+                       [ "mangle_output", "priority_output_rules", "0x10000000", "" ] ]) {
+        let captured = T + pair[0] + " ct direction original ct mark & " + pair[2] + " == " + pair[2] + " meta mark set " + pair[2] + " counter accept";
+        let direct = T + pair[0] + " " + pair[3] + "ct direction original ct state { new, established } ct mark & 0x54000000 == 0x40000000 meta l4proto { tcp, udp } counter accept";
+        before(lines, captured, direct, "a core-owned flow cannot be moved to native");
+        before(lines, direct, T + pair[0] + " jump " + pair[1], "existing Direct flow survives lease expiry");
+    }
+});
+
 t.done();

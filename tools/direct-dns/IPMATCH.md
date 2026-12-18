@@ -10,6 +10,14 @@ Supported: IN A/AAAA with a single validated CNAME chain, domain conditions, IP/
 
 Remote sets are read from the exact core cache paths; local files use the existing pinned snapshots. The worker refreshes every five seconds, checks inode/size/mtime for every used provider and atomically publishes a snapshot. Missing/changed/invalid files cause fallback; provider changes invalidate learned transport leases. A 500,000-prefix cache budget, 64 concurrent IPC connections and bounded request/answer sizes limit resource use; limits or IPC failure lead to core processing. A match never triggers a second upstream query. On a miss the core must independently decide, so another lookup is possible. Router DNS cache may absorb it. IPMatch is a separate process started and stopped by the relay; removing or replacing the executable makes the existing relay stop using it. Apply settings after an install/update to start the compatible version.
 
+An unchanged provider whose local decode failed is retried after 30 seconds; a changed file is checked immediately. A transient nft transport failure closes the gate and retries a clean, empty transaction after 30 seconds (on the periodic renewal tick). Previously cached conflicting answers remain quarantined, including answers observed during the outage. Old leases are never replayed. A conflict-budget overflow remains fail-closed to native transport until restart.
+
+Different domains independently verified in the same Direct section and client scope may share one destination lease. Existing advertised DNS lifetimes are not shortened by a subsequent answer; different sections/scopes and conflicting core answers still revoke and quarantine the address.
+
+Integrated DNS admission is bounded separately for TCP sockets and UDP datagrams. Native execution has 16 TCP / 64 UDP slots and 8 requests per client; core has 48 TCP / 128 UDP slots and 24 requests per client. Per-path client quotas are shared across transports. The short matching phase still uses bounded ingress; exhausting TCP socket admission can reject new TCP sessions. Fallback releases the Native execution slot before trying core. A saturated speculative IPMatch probe delegates the unclassified question to core; a saturated final execution path returns SERVFAIL for ordinary queries. Admission overload does not trigger forwarding-health checks. Rate-limited logs include stage/reason overload counts and per-reason fallback counts.
+
+Established Direct and core-owned flows keep their original path until completion; recovery changes new flows, not established connections. No blanket conntrack flush is performed by recovery. A fallback is not necessarily a VPN route: sing-box makes its own ordered routing decision. Provider-backed kernel subnet sets retry failed nft transactions after 60 seconds even without a new provider revision.
+
 ## Build and installation
 
 From the repository root, for example:

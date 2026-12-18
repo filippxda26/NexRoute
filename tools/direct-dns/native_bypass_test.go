@@ -110,3 +110,57 @@ func TestNativeBypassOnlyOptedInSection(t *testing.T) {
 	if len(n.leases)!=1{t.Fatal("unexpected leases",n.leases)}
 	for _,l:=range n.leases{if !strings.Contains(l.set,"_selected_"){t.Fatal(l)}}
 }
+
+
+func TestNativeTransportRecoversWithoutReplayingLeases(t *testing.T) {
+	p:=ipTestPlan(ipTestSection("direct","direct",object{"domain_suffix":"example.test"}))
+	fail:=false
+	var scripts []string
+	n:=newNativeBypass(p,func(s string)error{scripts=append(scripts,s);if fail{return errors.New("temporary nft failure")};return nil})
+	n.start()
+	profile:=relayProfile{Inbound:systemInbound}
+	src:=netip.MustParseAddr("127.0.0.1")
+	q:=query("example.test",1)
+	gen:=n.before()
+	if !n.install(gen,profile,src,q,ipTestReply(q,"185.73.193.68"),"direct"){t.Fatal("initial lease")}
+	fail=true
+	n.renew()
+	if n.active||len(n.leases)!=0{t.Fatal("failed gate not disabled")}
+	fail=false
+	count:=len(scripts)
+	n.renew()
+	if n.active||len(scripts)!=count{t.Fatal("retry backoff ignored")}
+	other:=query("other.test",1)
+	n.observeFallback(profile,src,other,ipTestReply(other,"185.73.194.82"))
+	n.retryAt=time.Now().Add(-time.Second)
+	n.renew()
+	if !n.active||len(n.leases)!=0||n.before()==gen{t.Fatal("recovery failed or replayed leases")}
+	if n.install(gen,profile,src,q,ipTestReply(q,"185.73.195.117"),"direct"){t.Fatal("old generation accepted")}
+	if n.install(n.before(),profile,src,q,ipTestReply(q,"185.73.194.82"),"direct"){t.Fatal("fallback during outage forgotten")}
+	if !n.install(n.before(),profile,src,q,ipTestReply(q,"185.73.195.117"),"direct"){t.Fatal("fresh verified lease rejected")}
+	n.stop()
+	n.renew()
+	if n.active{t.Fatal("stopped transport recovered")}
+}
+
+func TestNativeSharedIPSameSectionAndScope(t *testing.T) {
+	p:=ipTestPlan(ipTestSection("direct","direct",object{"domain_suffix":"example.test"}),ipTestSection("different","direct",object{"domain_suffix":"other.test"}))
+	n:=newNativeBypass(p,func(string)error{return nil})
+	n.start()
+	profile:=relayProfile{Inbound:systemInbound}
+	src:=netip.MustParseAddr("127.0.0.1")
+	first:=query("www.example.test",1)
+	if !n.install(n.before(),profile,src,first,ipTestReply(first,"185.73.193.68"),"direct"){t.Fatal("initial lease")}
+	var originalExpiry time.Time
+	for _,l:=range n.leases{originalExpiry=l.expires}
+	second:=query("api.example.test",1)
+	short:=ipTestReply(second,"185.73.193.68")
+	binary.BigEndian.PutUint32(short[len(second)+6:len(second)+10],15)
+	if !n.install(n.before(),profile,src,second,short,"direct"){t.Fatal("same-section address rejected")}
+	if len(n.leases)!=1||len(n.conflicts)!=0{t.Fatal("shared address treated as conflict")}
+	for _,l:=range n.leases{if l.expires.Before(originalExpiry){t.Fatal("existing lease shortened")}}
+	_,ttl,_,err:=nativeAnswer(second,short)
+	if err!=nil||ttl<=0||ttl>15*time.Second{t.Fatal("new reply TTL exceeds its own lifetime",ttl,err)}
+	q:=query("other.test",1)
+	if n.install(n.before(),profile,src,q,ipTestReply(q,"185.73.193.68"),"different")||len(n.leases)!=0{t.Fatal("different section did not revoke ambiguous lease")}
+}

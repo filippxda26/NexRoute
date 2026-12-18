@@ -17,6 +17,7 @@ import (
 )
 
 const coreSetPollInterval = 5 * time.Second
+const coreSetRetryInterval = 30 * time.Second
 
 // Match sing-box-forkop experimental/cachefile/rule_set_file.go exactly.
 // A nonempty cache_id is prefixed by a NUL in the core.
@@ -112,6 +113,7 @@ type coreSetState struct {
 	digest string
 	data   domains
 	valid  bool
+	retryAt time.Time
 }
 
 // A failed remote HTTP update does not replace the core's cache file. Keep its
@@ -136,22 +138,20 @@ func (p *policy) refreshCoreSets(ctx context.Context, cache string, states map[s
 			f.Close()
 			continue
 		}
-		if old.info != nil && os.SameFile(info, old.info) && info.Size() == old.info.Size() && info.ModTime().Equal(old.info.ModTime()) {
+		if old.info != nil && os.SameFile(info, old.info) && info.Size() == old.info.Size() && info.ModTime().Equal(old.info.ModTime()) && (old.valid || time.Now().Before(old.retryAt)) {
 			f.Close()
 			continue
 		}
 		b, err := readSetBytes(f)
 		f.Close()
 		if err != nil {
-			if info.Size() > maxSetSize {
-				states[tag] = coreSetState{info: info}
-				changed = true
-				log.Printf("rule set %s stays in core: %v", tag, err)
-			}
+			states[tag] = coreSetState{info: info, retryAt: time.Now().Add(coreSetRetryInterval)}
+			changed = true
+			log.Printf("rule set %s stays in core: %v", tag, err)
 			continue
 		}
 		digest := hash(b)
-		if old.info != nil && old.digest == digest {
+		if old.valid && old.info != nil && old.digest == digest {
 			old.info = info
 			states[tag] = old
 			continue
@@ -165,6 +165,9 @@ func (p *policy) refreshCoreSets(ctx context.Context, cache string, states map[s
 		states[tag] = coreSetState{info: info, digest: digest, data: d, valid: err == nil}
 		changed = true
 		if err != nil {
+			state := states[tag]
+			state.retryAt = time.Now().Add(coreSetRetryInterval)
+			states[tag] = state
 			log.Printf("rule set %s stays in core: %v", tag, err)
 		} else {
 			relayLog(syslog.LOG_INFO, "rule set %s loaded from core cache", tag)

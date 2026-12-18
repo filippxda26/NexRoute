@@ -423,7 +423,7 @@ func serveUDP(c *net.UDPConn, p profile, mark int, slots chan struct{}) {
 		}
 		msg := append([]byte(nil), b[:n]...)
 		go func() {
-			defer releaseRelaySlot(p.integrated, slots, src.Addr())
+			defer releaseRelaySlot(p.integrated, slots, src.Addr(), "udp")
 			response, err := p.forward("udp", src.Addr(), mark, msg)
 			if p.integrated != nil && p.integrated.diagnostics != nil {
 				p.integrated.diagnostics.observeDNS(p.relay, "udp", src, msg, response, err)
@@ -441,7 +441,7 @@ func serveUDP(c *net.UDPConn, p profile, mark int, slots chan struct{}) {
 				c.WriteToUDPAddrPort(response, src)
 			} else if _, _, err := c.WriteMsgUDPAddrPort(response, control, src); err != nil {
 				if errors.Is(err, syscall.ENOBUFS) || errors.Is(err, syscall.EAGAIN) {
-					p.integrated.noteOverload("udp")
+					p.integrated.noteOverloadAt("udp", "reply", "socket_buffer")
 				} else {
 					p.integrated.reportUDPFailure(err)
 				}
@@ -465,7 +465,7 @@ func serveTCP(l *net.TCPListener, p profile, mark int, slots chan struct{}) {
 			continue
 		}
 		go func() {
-			defer func() { releaseRelaySlot(p.integrated, slots, src); c.Close() }()
+			defer func() { releaseRelaySlot(p.integrated, slots, src, "tcp"); c.Close() }()
 			for {
 				c.SetDeadline(time.Now().Add(15 * time.Second))
 				msg, err := readFrame(c)

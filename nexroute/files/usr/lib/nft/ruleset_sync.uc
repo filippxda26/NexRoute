@@ -20,11 +20,12 @@ const MAX_LINE_LENGTH = 8192;
 const EVENT_WAIT_SECONDS = 60;
 const RETRY_MIN_SECONDS = 3;
 const RETRY_MAX_SECONDS = 300;
+const NFT_RETRY_SECONDS = 60;
 
 let as_string = common.as_string;
 
-// Per section: the key its sets were last filled from and the key that was refused; a
-// refused key is not tried again until a provider or the section changes.
+// Per section: applied digest and refused digest. Invalid snapshots wait for
+// changed input; a failed nft transaction retries at a bounded interval.
 let applied = {};
 let refused = {};
 
@@ -362,19 +363,37 @@ function subnet_sources(sections) {
     return result;
 }
 
-function sync(snapshot, sections) {
+function retry_due(now) {
+    for (let name in keys(refused))
+        if (refused[name].retry_at != null && refused[name].retry_at <= now)
+            return true;
+    return false;
+}
+
+function sync(snapshot, sections, now) {
+    now = now ?? clock()[0];
     let native = native_sections(sections);
+    let active = {};
+    for (let entry in native)
+        active[as_string(entry.section[".name"])] = true;
+    for (let name in keys(refused))
+        if (!active[name])
+            delete refused[name];
     let loaded = 0, written = 0;
     for (let entry in native) {
         let name = as_string(entry.section[".name"]);
         let key = plan_key(snapshot, entry);
-        if (applied[name] == key || refused[name] == key)
+        let failure = refused[name];
+        if (applied[name] == key || (failure?.key == key &&
+            (failure.retry_at == null || failure.retry_at > now)))
             continue;
 
+        let applying = false;
         try {
             let plan = section_plan(snapshot, entry);
             if (plan == null)
                 continue;
+            applying = true;
             loaded += apply_plan(plan);
             applied[name] = key;
             delete refused[name];
@@ -382,7 +401,7 @@ function sync(snapshot, sections) {
         }
         catch (e) {
             delete applied[name];
-            refused[name] = key;
+            refused[name] = { key, retry_at: applying ? now + NFT_RETRY_SECONDS : null };
             exec.log("error", "Failed to load the rule-set subnets of section '" + connections.section_display_name(entry.section) + "' into nftables: " + e.message);
         }
     }
@@ -438,7 +457,9 @@ function worker() {
     let revision = sync_once(api);
     while (revision !== false) {
         let change = revision == null ? null : next_change(api, revision, EVENT_WAIT_SECONDS);
-        if (change === false)
+        // A transient kernel failure must recover even if the provider sends
+        // no new event. Unchanged successful and invalid plans stay idle.
+        if (change === false && !retry_due(clock()[0]))
             continue;
         if (change == null) {
             sleep(delay * 1000);

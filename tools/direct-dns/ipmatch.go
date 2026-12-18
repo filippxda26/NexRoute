@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/netip"
 	"os"
@@ -102,6 +103,7 @@ type ipSet struct {
 	domain rule
 	index *ipIndex
 	valid bool
+	retryAt time.Time
 }
 func strictStrings(v any) ([]string, bool) {
 	a:=array(v)
@@ -303,7 +305,7 @@ func (m *ipMatcher) refresh(ctx context.Context, cache string) {
 		f,e:=os.Open(path);if e!=nil{continue}
 		info,e:=f.Stat();if e!=nil||!info.Mode().IsRegular(){f.Close();continue}
 		s:=old.sets[tag]
-		if sameSetFile(info,s.info){
+		if sameSetFile(info,s.info)&&(s.valid||time.Now().Before(s.retryAt)){
 			f.Close()
 		}else{
 			s=ipSet{info:info,path:path}
@@ -315,10 +317,21 @@ func (m *ipMatcher) refresh(ctx context.Context, cache string) {
 			}
 			current,_:=os.Stat(path)
 			s.valid=e==nil&&sameSetFile(info,current)
+			if !s.valid {
+				s.retryAt=time.Now().Add(coreSetRetryInterval)
+				if e==nil { e=errors.New("provider changed during decode") }
+				log.Printf("native IPMatch provider %q unavailable; retry in %s: %v",tag,coreSetRetryInterval,e)
+			}
 		}
 		if s.valid&&total+s.index.size()<=maxIPPrefixes{
 			total+=s.index.size()
-		}else{s.valid=false;s.index=nil;s.domain=rule{}}
+		}else{
+			if s.valid {
+				s.retryAt=time.Now().Add(coreSetRetryInterval)
+				log.Printf("native IPMatch provider %q unavailable; prefix budget exceeded; retry in %s",tag,coreSetRetryInterval)
+			}
+			s.valid=false;s.index=nil;s.domain=rule{}
+		}
 		next.sets[tag]=s
 	}
 	m.sets.Store(next)

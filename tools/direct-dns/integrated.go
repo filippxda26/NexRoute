@@ -60,6 +60,9 @@ type policy struct {
 	malformedLogAt map[string]time.Time
 	diagnostics *eventDiagnostics
 	quota relayQuota
+	tcpQuota relayQuota
+	nativeRequests, coreRequests dnsPathQuota
+	relayStats dnsRelayStats
 	history dnsHistory
 	ipmatch *ipmatchClient
 	native *nativeBypass
@@ -654,14 +657,27 @@ func (p *policy) forwardWith(profile relayProfile, network string, src netip.Add
 	started := time.Now()
 	path := "core"
 	defer func() {
-		if err != nil {
+		if err != nil && !errors.Is(err,errDNSOverload) {
 			p.reportRequestFailure(requestFailure(profile, network, path, msg, time.Since(started), err))
 		}
 	}()
+	// Admission stays bounded at ingress. Only actual resolver work holds a
+	// path slot; never retain the Native slot during a core exchange.
+	nativeHeld:=false
+	takeNative:=func()bool{
+		if nativeHeld{return true}
+		nativeHeld=p.acquirePath("native",network,src)
+		return nativeHeld
+	}
+	releaseNative:=func(){
+		if nativeHeld{p.releasePath("native",network,src);nativeHeld=false}
+	}
+	defer releaseNative()
 	// The explicit full-bypass mode uses the ordered matcher for both domain
 	// and IP hits. Retain the old DNS-only path when no full plan is enabled.
 	if (p.native == nil || qtype(msg) != 1 && qtype(msg) != 28) && p.direct(msg, src, profile) {
 		path = "system"
+		if !takeNative(){return nil,errDNSOverload}
 		event := p.history.begin(profile, network, src, msg, time.Now())
 		response, err = resolve(10*time.Second)
 		p.history.finish(event, response, err)
@@ -682,10 +698,22 @@ func (p *policy) forwardWith(profile relayProfile, network string, src netip.Add
 			ipEvent.Outcome = ""
 			ipEvent.MatchUS = 0
 			path = "system"
+			if !takeNative(){
+				p.history.finish(ipEvent,nil,errDNSOverload)
+				return nil,errDNSOverload
+			}
 			response, err = resolve(10*time.Second)
 			if err == nil { p.native.observeFallback(profile, src, msg, response) }
 			p.history.finish(ipEvent, response, err)
 			return response, err
+		}
+		if match.Probe && p.native!=nil && generation==0 {
+			match=ipMatchResult{Reason:"transport_inactive"}
+		}
+		if match.Probe && !takeNative(){
+			// A candidate is not yet a Direct verdict. Core must still be
+			// able to evaluate it when the speculative resolver is busy.
+			match=ipMatchResult{Reason:"native_overload"}
 		}
 		if match.Probe {
 			ipEvent.ResolutionAttempted = true
@@ -696,9 +724,11 @@ func (p *policy) forwardWith(profile relayProfile, network string, src netip.Add
 				req.Probe, req.Reply = false, real
 				match = check(req)
 				ipEvent.MatchUS += match.MatchUS
-				if match.Direct && p.native != nil && !p.native.install(generation, profile, src, msg, real, match.Section) {
-					match.Direct = false
-					match.Reason = "transport_bypass_unavailable"
+				if match.Direct && p.native != nil {
+					if reason:=p.native.installReason(generation,profile,src,msg,real,match.Section);reason!=""{
+						match.Direct=false
+						match.Reason=reason
+					}
 				}
 				if match.Direct {
 					ipEvent.Outcome, ipEvent.Rule, ipEvent.Reason = "direct", match.Rule, match.Reason
@@ -712,6 +742,10 @@ func (p *policy) forwardWith(profile relayProfile, network string, src netip.Add
 		ipEvent.IPs = match.IPs
 		defer func(){ p.history.finish(ipEvent, response, err) }()
 	}
+	releaseNative()
+	if !p.acquirePath("core",network,src){return nil,errDNSOverload}
+	defer p.releasePath("core",network,src)
+	if ipEvent.IPMatch{p.noteFallback(network,ipEvent.Reason)}
 	response, err = fallback()
 	if p.native != nil && err == nil {
 		p.native.observeFallback(profile, src, msg, response)

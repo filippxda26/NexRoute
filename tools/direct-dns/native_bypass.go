@@ -23,6 +23,7 @@ const transportGate = "inet NexRouteTable direct_transport_active"
 const nativeLeaseLimit = 4096
 const nativeTTLMax = 300
 const nativeLeaseMargin = 4*time.Second
+const nativeRecoveryInterval = 30*time.Second
 
 var nativeSectionName = regexp.MustCompile("^[A-Za-z0-9_]{1,64}$")
 
@@ -44,6 +45,9 @@ type nativeBypass struct {
 	conflicts map[string]time.Time
 	generation uint64
 	active bool
+	running bool
+	blocked bool // conflict tracking exceeded its safe memory bound
+	retryAt time.Time
 }
 
 func newNativeBypass(p relayPlan, script func(string) error) *nativeBypass {
@@ -75,25 +79,43 @@ func (n *nativeBypass) clearScript() string {
 func (n *nativeBypass) disableLocked(err error) {
 	n.active = false
 	n.generation++
+	now := time.Now()
+	n.pruneLocked(now)
+	// Do not re-arm stale leases or forget outstanding conflicting answers.
+	// Previously delivered answers can still live in client caches.
+	for _, l := range n.leases { n.quarantine(l.scope,l.address,l.expires) }
 	n.leases = map[string]nativeLease{}
-	n.conflicts = map[string]time.Time{}
-	if err != nil { log.Printf("native Direct transport disabled: %v", err) }
+	if len(n.conflicts)>nativeLeaseLimit { n.blocked=true }
+	if n.blocked { n.conflicts=map[string]time.Time{} }
+	n.retryAt=now.Add(nativeRecoveryInterval)
+	if err != nil { log.Printf("native Direct transport disabled: recoverable=%t: %v", !n.blocked, err) }
 	_ = n.script("flush set "+transportGate+"\n")
 }
 
+// Reset and arm atomically; old leases are never replayed after an nft error.
+func (n *nativeBypass) armLocked() bool {
+	if err := n.script(n.clearScript()+"add element "+transportGate+" { tcp timeout 15s, udp timeout 15s }\n"); err != nil {
+		n.disableLocked(err); return false
+	}
+	n.generation++
+	n.leases=map[string]nativeLease{}
+	n.active=true
+	n.retryAt=time.Time{}
+	for path := range n.paths { n.paths[path],_ = os.Stat(path) }
+	return true
+}
 func (n *nativeBypass) start() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	if len(n.sets)==0 { return }
-	if err := n.script(n.clearScript()+"add element "+transportGate+" { tcp timeout 15s, udp timeout 15s }\n"); err != nil {
-		n.disableLocked(err); return
-	}
-	n.active = true
+	n.running=true
+	n.armLocked()
 }
 
 func (n *nativeBypass) stop() {
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	n.running = false
 	n.active = false
 	_ = n.script(n.clearScript())
 }
@@ -127,6 +149,14 @@ func (n *nativeBypass) before() uint64 {
 }
 func (n *nativeBypass) renew() {
 	n.mu.Lock(); defer n.mu.Unlock()
+	if !n.running || n.blocked { return }
+	if !n.active {
+		n.pruneLocked(time.Now())
+		if !time.Now().Before(n.retryAt) && n.armLocked() {
+			log.Printf("native Direct transport recovered; stale leases discarded")
+		}
+		return
+	}
 	if !n.refreshLocked() { return }
 	if err:=n.script("flush set "+transportGate+"\nadd element "+transportGate+" { tcp timeout 15s, udp timeout 15s }\n"); err!=nil {
 		n.disableLocked(err)
@@ -239,8 +269,8 @@ func (n *nativeBypass) quarantine(scope nativeScope,a netip.Addr,until time.Time
 	}
 }
 
-// Rebuild only touched sets in one atomic transaction. This handles
-// re-resolution with shorter TTLs without prolonging previous leases.
+// Rebuild only touched sets in one atomic transaction. Each lease covers
+// the longest still-valid answer independently verified for that tuple.
 func (n *nativeBypass) commitLocked(touched map[string]bool) bool {
 	now:=time.Now()
 	var sets []string
@@ -264,33 +294,42 @@ func (n *nativeBypass) commitLocked(touched map[string]bool) bool {
 }
 
 func (n *nativeBypass) install(gen uint64,profile relayProfile,src netip.Addr,query,reply []byte,section string)bool{
-	if gen==0 || !n.sections[section] {return false}
+	return n.installReason(gen,profile,src,query,reply,section)==""
+}
+
+// Empty reason means the real answer is backed by an installed lease.
+func (n *nativeBypass) installReason(gen uint64,profile relayProfile,src netip.Addr,query,reply []byte,section string)string{
+	if gen==0 {return "transport_inactive"}
+	if !n.sections[section] {return "transport_section_unavailable"}
 	answerAt:=time.Now()
 	ips,ttl,offsets,err:=nativeAnswer(query,reply)
-	if err!=nil || ttl<nativeLeaseMargin+3*time.Second{return false}
+	if err!=nil{return "transport_invalid_answer"}
+	if ttl<nativeLeaseMargin+3*time.Second{return "transport_short_ttl"}
 	if ttl>nativeTTLMax*time.Second{ttl=nativeTTLMax*time.Second}
 	scope:=n.scope(profile,src)
 	domain,ok:=question(query)
-	if !ok||len(scope.aliases())==0{return false}
+	if !ok||len(scope.aliases())==0{return "transport_scope_unavailable"}
 	n.mu.Lock();defer n.mu.Unlock()
-	if !n.refreshLocked()||gen!=n.generation{return false}
+	if !n.refreshLocked(){return "transport_inactive"}
+	if gen!=n.generation{return "transport_generation_changed"}
 	now:=time.Now()
 	n.pruneLocked(now)
 	touched:=map[string]bool{}
 	var pending []nativeLease
 	minExpires:=answerAt.Add(ttl)
 	for _,a:=range ips{
-		if !nativePublic(a){return false}
+		if !nativePublic(a){return "transport_nonpublic_address"}
 		for _,client:=range scope.aliases(){
-			if n.conflicts[nativeConflictKey(client,a)].After(now)||n.conflicts[client+"|*"].After(now){return false}
+			if n.conflicts[nativeConflictKey(client,a)].After(now)||n.conflicts[client+"|*"].After(now){return "transport_conflict"}
 		}
 		set,element:=scope.key(section,a)
-		if set==""{return false}
+		if set==""{return "transport_scope_unavailable"}
 		expires:=answerAt.Add(ttl)
 		for _,old:=range n.leases{
 			if !sameNativeClient(old.scope,scope)||old.address!=a{continue}
-			if old.set!=set || old.element!=element || old.domain!=domain{
-				// Ambiguous DNS ownership: revoke and quarantine this tuple.
+			if old.set!=set || old.element!=element{
+				// Different scope or section: revoke and quarantine this tuple.
+				// Multiple domains verified in the same section and scope are safe.
 				n.quarantine(scope,a,now.Add(ttl))
 				for k,l:=range n.leases{
 					if sameNativeClient(l.scope,scope)&&l.address==a{
@@ -298,30 +337,44 @@ func (n *nativeBypass) install(gen uint64,profile relayProfile,src netip.Addr,qu
 						touched[l.set]=true;delete(n.leases,k)
 					}
 				}
-				n.commitLocked(touched)
-				return false
+				if len(n.conflicts)>nativeLeaseLimit {
+					n.blocked=true
+					n.disableLocked(fmt.Errorf("too many conflicting addresses"))
+					return "transport_lease_limit"
+				}
+				if !n.commitLocked(touched){return "transport_nft_error"}
+				return "transport_conflict"
 			}
-			if old.expires.Before(expires){expires=old.expires}
+			// A new reply must not shorten a still-cached earlier Direct answer.
+			if old.expires.After(expires){expires=old.expires}
 		}
-		if expires.Sub(now)<nativeLeaseMargin+3*time.Second{return false}
+		if expires.Sub(now)<nativeLeaseMargin+3*time.Second{return "transport_short_ttl"}
 		if expires.Before(minExpires){minExpires=expires}
 		pending=append(pending,nativeLease{set:set,element:element,scope:scope,domain:domain,address:a,expires:expires})
 	}
-	if len(n.leases)+len(pending)>nativeLeaseLimit || len(n.conflicts)>nativeLeaseLimit{return false}
-	for _,l:=range pending{n.leases[l.set+"|"+l.element]=l;touched[l.set]=true}
-	if !n.commitLocked(touched){return false}
+	newKeys:=map[string]bool{}
+	for _,l:=range pending{key:=l.set+"|"+l.element;if _,exists:=n.leases[key];!exists{newKeys[key]=true}}
+	if len(n.leases)+len(newKeys)>nativeLeaseLimit || len(n.conflicts)>nativeLeaseLimit{return "transport_lease_limit"}
+	previous:=map[string]nativeLease{}
+	for _,l:=range pending{
+		key:=l.set+"|"+l.element
+		if old,exists:=n.leases[key];exists{previous[key]=old}
+		n.leases[key]=l;touched[l.set]=true
+	}
+	if !n.commitLocked(touched){return "transport_nft_error"}
 	remaining:=int((time.Until(minExpires)-nativeLeaseMargin)/time.Second)-1
 	if remaining<1{
 		for _,l:=range pending{delete(n.leases,l.set+"|"+l.element)}
+		for key,old:=range previous{n.leases[key]=old}
 		n.commitLocked(touched)
-		return false
+		return "transport_short_ttl"
 	}
 	for _,offset:=range offsets{
 		if binary.BigEndian.Uint32(reply[offset:offset+4])>uint32(remaining){
 			binary.BigEndian.PutUint32(reply[offset:offset+4],uint32(remaining))
 		}
 	}
-	return true
+	return ""
 }
 
 // Observe non-Direct real DNS answers even before a Direct lease exists.
@@ -341,7 +394,11 @@ func (n *nativeBypass) observeFallback(profile relayProfile,src netip.Addr,query
 		if t>ttl{ttl=t}
 	}
 	n.mu.Lock();defer n.mu.Unlock()
-	if !n.refreshLocked(){return}
+	if !n.running||n.blocked{return}
+	// Track answers even during a recoverable outage: otherwise re-arming
+	// could create a Direct exception for an address still cached via core.
+	if n.active {n.refreshLocked()}
+	if n.blocked{return}
 	now:=time.Now()
 	n.pruneLocked(now)
 	touched:=map[string]bool{}
@@ -379,6 +436,6 @@ func (n *nativeBypass) observeFallback(profile relayProfile,src netip.Addr,query
 		n.quarantine(l.scope,l.address,until)
 		n.quarantine(scope,l.address,until)
 	}
-	if len(n.conflicts)>nativeLeaseLimit{n.disableLocked(fmt.Errorf("too many conflicting addresses"));return}
+	if len(n.conflicts)>nativeLeaseLimit{n.blocked=true;n.disableLocked(fmt.Errorf("too many conflicting addresses"));return}
 	n.commitLocked(touched)
 }
