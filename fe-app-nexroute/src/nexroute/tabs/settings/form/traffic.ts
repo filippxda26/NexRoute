@@ -65,6 +65,16 @@ export function addTrafficOptions(section: CBISection) {
 
   o = section.option(
     form.Flag,
+    'auto_quic',
+    _('Automatic QUIC fallback'),
+    _('Temporarily reject QUIC for domains with repeated unanswered UDP flows and working TCP'),
+  );
+  o.depends('disable_quic', '0');
+  o.default = '0';
+  o.rmempty = false;
+
+  o = section.option(
+    form.Flag,
     'bittorrent_direct',
     _('Torrents directly'),
     _('Send BitTorrent traffic past the proxy'),

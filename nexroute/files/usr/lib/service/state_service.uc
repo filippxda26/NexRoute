@@ -42,6 +42,7 @@ const LOG_BUFFER_LINES = 400;
 const LOG_POLL_MS = 1500;
 const QUALITY_POLL_MS = 60000;
 let quality_running = false;
+let auto_quic_running = false;
 // Keep the existing log interest tracking for state waiters.
 const LOG_INTEREST_MS = 60000;
 
@@ -360,6 +361,21 @@ function quality_tick() {
     }
 }
 
+// Observe connection counters without blocking the state service RPC loop.
+function auto_quic_tick() {
+    reread_changed_config();
+    let settings = uci.get_all(constants.NEXROUTE_CONFIG_NAME, "settings") ?? {};
+    if (auto_quic_running || !common.bool_option(settings, "auto_quic", false) ||
+        common.bool_option(settings, "disable_quic", false))
+        return;
+    let library = getenv("NEXROUTE_LIB") || "/usr/lib/nexroute";
+    auto_quic_running = true;
+    let child = require("uloop").process("/usr/bin/ucode", [ "-L", library, library + "/service/auto_quic.uc", "run" ],
+        getenv(), () => { auto_quic_running = false; });
+    if (child == null)
+        auto_quic_running = false;
+}
+
 function object_methods() {
     return {
         state: {
@@ -537,6 +553,7 @@ function run() {
     });
 
     uloop.interval(QUALITY_POLL_MS, quality_tick);
+    uloop.interval(5000, auto_quic_tick);
 
     // Enforced here, inside what the transport in front of a parked request will wait for.
     uloop.interval(MAX_WAIT_MS, function() {
