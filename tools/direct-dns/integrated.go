@@ -684,6 +684,7 @@ func (p *policy) forwardWith(profile relayProfile, network string, src netip.Add
 		return response, err
 	}
 	var ipEvent dnsHistoryEvent
+	var fallbackSection string
 	if p.plan.IPMatch != nil && (qtype(msg) == 1 || qtype(msg) == 28) {
 		ipEvent = p.history.begin(profile, network, src, msg, time.Now(), true)
 		req := ipMatchRequest{Probe: true, Profile: profile, Source: src, Query: msg}
@@ -739,13 +740,14 @@ func (p *policy) forwardWith(profile relayProfile, network string, src netip.Add
 			} else { match = ipMatchResult{Reason: "resolver_failed"} }
 		}
 		ipEvent.Outcome, ipEvent.Rule, ipEvent.Reason = "fallback", match.Rule, match.Reason
+		fallbackSection = match.Section
 		ipEvent.IPs = match.IPs
 		defer func(){ p.history.finish(ipEvent, response, err) }()
 	}
 	releaseNative()
 	if !p.acquirePath("core",network,src){return nil,errDNSOverload}
 	defer p.releasePath("core",network,src)
-	if ipEvent.IPMatch{p.noteFallback(network,ipEvent.Reason)}
+	if ipEvent.IPMatch{p.noteFallback(network,ipEvent,fallbackSection)}
 	response, err = fallback()
 	if p.native != nil && err == nil {
 		p.native.observeFallback(profile, src, msg, response)
@@ -1049,6 +1051,8 @@ func runIntegrated(planPath, pidPath string) (resultErr error) {
 	defer stop()
 	go pol.diagnostics.run(ctx)
 	go pol.diagnostics.watchCoreLog(ctx)
+	go pol.runFallbackLogs(ctx)
+	defer pol.flushFallbackLogs()
 	tick := time.NewTicker(5 * time.Second)
 	defer tick.Stop()
 	historyTick := time.NewTicker(500 * time.Millisecond)
