@@ -4227,3 +4227,9 @@ msgstr ""
 #: fe-app-nexroute/src/nexroute/tabs/logs/filterLogs.ts
 msgid "Repeated connection EOF via %s: %s errors"
 msgstr ""
+
+msgid "Automatic QUIC fallback"
+msgstr ""
+
+msgid "Temporarily reject QUIC for domains with repeated unanswered UDP flows and working TCP"
+msgstr ""

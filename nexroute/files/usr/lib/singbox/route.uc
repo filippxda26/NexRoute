@@ -3,6 +3,7 @@
 let common = require("core.common");
 let connections = require("config.connections");
 let runtime_constants = require("singbox.constants");
+let auto_quic = require("service.auto_quic");
 
 let option = common.option;
 let bool_option = common.bool_option;
@@ -47,6 +48,10 @@ function config(settings, runtime) {
         result.default_interface = output_network_interface;
     if (bool_option(settings, "disable_quic", false))
         push(result.rules, { action: "reject", inbound: tproxy_inbounds(), protocol: "quic" });
+    if (auto_quic.enabled(settings)) {
+        push(result.rule_set, { type: "local", tag: auto_quic.TAG, format: "source", path: auto_quic.paths.rules });
+        push(result.rules, { action: "reject", inbound: tproxy_inbounds(), protocol: "quic", rule_set: auto_quic.TAG });
+    }
     if (bool_option(settings, "bittorrent_direct", false))
         push(result.rules, { action: "route", inbound: tproxy_inbounds(), protocol: "bittorrent", outbound: runtime_constants.DIRECT_OUTBOUND_TAG });
 
