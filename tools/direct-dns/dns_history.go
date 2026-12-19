@@ -27,6 +27,7 @@ type dnsHistoryEvent struct {
 	Rule string `json:"rule,omitempty"`
 	Outcome string `json:"outcome,omitempty"`
 	Reason string `json:"reason,omitempty"`
+	Detail string `json:"detail,omitempty"`
 	ResolveMS int64 `json:"resolve_ms"`
 	MatchUS int64 `json:"match_us"`
 	ResolutionAttempted bool `json:"resolution_attempted,omitempty"`
@@ -82,6 +83,7 @@ func (h *dnsHistory) finish(event dnsHistoryEvent, response []byte, err error) {
 	}
 	// Keep the existing bounded history below its RPC size limit.
 	if len(event.Rule) > 256 { event.Rule = event.Rule[:256] }
+	if len(event.Detail) > 256 { event.Detail = event.Detail[:256] }
 	event.Ended = max(event.Started, time.Now().UnixMilli())
 	event.Download = len(response)
 	if len(h.events) == dnsHistoryLimit {

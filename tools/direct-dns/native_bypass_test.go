@@ -73,6 +73,8 @@ func TestNativeBypassProviderGeneration(t *testing.T) {
 	n.checkGeneration()
 	if len(n.leases)!=0||n.before()==old{t.Fatal("provider change did not invalidate leases")}
 	if n.install(old,profile,src,q,ipTestReply(q,"8.8.8.8"),"direct"){t.Fatal("stale generation accepted")}
+	if n.install(n.before(),profile,src,q,ipTestReply(q,"8.8.8.8"),"direct"){t.Fatal("provider change discarded outstanding cached-answer barrier")}
+	if !n.install(n.before(),profile,src,q,ipTestReply(q,"8.8.4.4"),"direct"){t.Fatal("provider change blocked unrelated address")}
 }
 
 
@@ -163,4 +165,61 @@ func TestNativeSharedIPSameSectionAndScope(t *testing.T) {
 	if err!=nil||ttl<=0||ttl>15*time.Second{t.Fatal("new reply TTL exceeds its own lifetime",ttl,err)}
 	q:=query("other.test",1)
 	if n.install(n.before(),profile,src,q,ipTestReply(q,"185.73.193.68"),"different")||len(n.leases)!=0{t.Fatal("different section did not revoke ambiguous lease")}
+}
+
+
+// A CNAME without a terminal address is a valid NODATA-style response,
+// not an unknown address requiring a client-wide quarantine.
+func testCNAMEOnlyReply(q []byte, withSOA bool) []byte {
+	r:=append([]byte(nil),q...)
+	r[2],r[3]=0x81,0x80
+	binary.BigEndian.PutUint16(r[6:8],1)
+	target:=[]byte{5,'a','l','i','a','s',4,'t','e','s','t',0}
+	r=append(r,0xc0,0x0c,0,5,0,1,0,0,0,60,0,byte(len(target)))
+	r=append(r,target...)
+	if withSOA {
+		binary.BigEndian.PutUint16(r[8:10],1)
+		r=append(r,0xc0,0x0c,0,6,0,1,0,0,0,60,0,22,0,0)
+		r=append(r,make([]byte,20)...)
+	}
+	return r
+}
+func TestNativeCNAMEOnlyFallbackDoesNotRevokeLeases(t *testing.T) {
+	n:=newNativeBypass(ipTestPlan(ipTestSection("direct","direct",object{"domain_suffix":"example.test"})),func(string)error{return nil})
+	n.start()
+	profile:=relayProfile{Inbound:systemInbound}
+	src:=netip.MustParseAddr("127.0.0.1")
+	q:=query("www.example.test",1)
+	if !n.install(n.before(),profile,src,q,ipTestReply(q,"185.73.193.68"),"direct"){t.Fatal("initial lease")}
+	other:=query("other.test",28)
+	for _,soa:=range []bool{false,true}{
+		reply:=testCNAMEOnlyReply(other,soa)
+		if !ipCNAMEOnlyReply(other,reply){t.Fatal("valid CNAME-only reply rejected",soa)}
+		if _,err:=ipAnswerIPs(other,reply);err==nil||err.Error()!="cname_only_nodata"{t.Fatal("unexpected Direct eligibility or diagnostic",err)}
+		n.observeFallback(profile,src,other,reply)
+		if len(n.leases)!=1||len(n.conflicts)!=0{t.Fatal("addressless answer poisoned client",soa)}
+	}
+	// A malformed positive reply must still fail closed.
+	bad:=testCNAMEOnlyReply(other,false)
+	bad=bad[:len(bad)-1]
+	if ipCNAMEOnlyReply(other,bad){t.Fatal("truncated CNAME accepted")}
+	n.observeFallback(profile,src,other,bad)
+	if len(n.leases)!=0{t.Fatal("ambiguous response retained lease")}
+	reason,detail:=n.installReasonDetail(n.before(),profile,src,q,ipTestReply(q,"185.73.194.82"),"direct")
+	if reason!="transport_conflict"||!strings.Contains(detail,"kind=client_wildcard")||!strings.Contains(detail,"185.73.194.82"){t.Fatal(reason,detail)}
+}
+
+func TestNativeConflictDetailsForKnownAddressAndSection(t *testing.T) {
+	n:=newNativeBypass(ipTestPlan(ipTestSection("one","direct",object{"domain_suffix":"example.test"}),ipTestSection("two","direct",object{"domain_suffix":"other.test"})),func(string)error{return nil})
+	n.start()
+	profile:=relayProfile{Inbound:systemInbound}
+	src:=netip.MustParseAddr("127.0.0.1")
+	q:=query("www.example.test",1)
+	other:=query("other.test",1)
+	n.observeFallback(profile,src,other,ipTestReply(other,"185.73.193.68"))
+	reason,detail:=n.installReasonDetail(n.before(),profile,src,q,ipTestReply(q,"185.73.193.68"),"one")
+	if reason!="transport_conflict"||!strings.Contains(detail,"kind=address_quarantine")||!strings.Contains(detail,"185.73.193.68"){t.Fatal(reason,detail)}
+	if !n.install(n.before(),profile,src,q,ipTestReply(q,"185.73.194.82"),"one"){t.Fatal("unrelated address blocked")}
+	reason,detail=n.installReasonDetail(n.before(),profile,src,other,ipTestReply(other,"185.73.194.82"),"two")
+	if reason!="transport_conflict"||!strings.Contains(detail,"kind=section_or_scope_conflict"){t.Fatal(reason,detail)}
 }

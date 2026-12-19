@@ -181,3 +181,25 @@ func TestFallbackSummaryUsesRealIPMatchDecision(t *testing.T) {
 		t.Fatal("real matching context missing", batches)
 	}
 }
+
+
+func TestNativeResolverQuotaReleasedBeforeFinalMatch(t *testing.T) {
+	p,err:=makePolicy(ipTestPlan(ipTestSection("direct","direct",object{"ip_cidr":"185.73.192.0/22"})))
+	if err!=nil{t.Fatal(err)}
+	src:=netip.MustParseAddr("192.0.2.1")
+	msg:=query("example.test",1)
+	_,err=p.forwardWith(relayProfile{Inbound:clientInbound},"udp",src,msg,
+		func(time.Duration)([]byte,error){
+			if p.nativeRequests.udp!=1{t.Fatal("resolver not charged")}
+			return ipTestReply(msg,"185.73.193.68"),nil
+		},
+		func()([]byte,error){t.Fatal("unexpected fallback");return nil,nil},
+		func(req ipMatchRequest)ipMatchResult{
+			if req.Probe{return ipMatchResult{Probe:true}}
+			if p.nativeRequests.udp!=0{t.Fatal("matching retained resolver quota")}
+			return ipMatchResult{Direct:true,Section:"direct"}
+		})
+	if err!=nil{t.Fatal(err)}
+	if timing:=p.relayStats.takeNativeTiming();timing.count!=1{t.Fatal("missing timing",timing)}
+	if timing:=p.relayStats.takeNativeTiming();timing.count!=0{t.Fatal("timing did not reset",timing)}
+}

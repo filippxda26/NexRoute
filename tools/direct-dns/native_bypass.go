@@ -130,8 +130,16 @@ func (n *nativeBypass) refreshLocked() bool {
 	}
 	if changed {
 		n.generation++
+		// A provider change invalidates the verdict, not the DNS answer
+		// already cached by the client. Retain its safety barrier.
+		n.pruneLocked(time.Now())
+		for _, l := range n.leases { n.quarantine(l.scope, l.address, l.expires) }
+		if len(n.conflicts) > nativeLeaseLimit {
+			n.blocked = true
+			n.disableLocked(fmt.Errorf("too many conflicting addresses after rule-set change"))
+			return false
+		}
 		n.leases = map[string]nativeLease{}
-		// Previously observed real DNS answers may remain in client caches.
 		if err := n.script(n.clearScript()+"add element "+transportGate+" { tcp timeout 15s, udp timeout 15s }\n"); err != nil {
 			n.disableLocked(err); return false
 		}
@@ -298,32 +306,42 @@ func (n *nativeBypass) install(gen uint64,profile relayProfile,src netip.Addr,qu
 }
 
 // Empty reason means the real answer is backed by an installed lease.
-func (n *nativeBypass) installReason(gen uint64,profile relayProfile,src netip.Addr,query,reply []byte,section string)string{
-	if gen==0 {return "transport_inactive"}
-	if !n.sections[section] {return "transport_section_unavailable"}
+func (n *nativeBypass) installReason(gen uint64,profile relayProfile,src netip.Addr,query,reply []byte,section string) string {
+	reason, _ := n.installReasonDetail(gen, profile, src, query, reply, section)
+	return reason
+}
+
+func (n *nativeBypass) installReasonDetail(gen uint64,profile relayProfile,src netip.Addr,query,reply []byte,section string)(string,string){
+	if gen==0 {return "transport_inactive", ""}
+	if !n.sections[section] {return "transport_section_unavailable", ""}
 	answerAt:=time.Now()
 	ips,ttl,offsets,err:=nativeAnswer(query,reply)
-	if err!=nil{return "transport_invalid_answer"}
-	if ttl<nativeLeaseMargin+3*time.Second{return "transport_short_ttl"}
+	if err!=nil{return "transport_invalid_answer", ""}
+	if ttl<nativeLeaseMargin+3*time.Second{return "transport_short_ttl", ""}
 	if ttl>nativeTTLMax*time.Second{ttl=nativeTTLMax*time.Second}
 	scope:=n.scope(profile,src)
 	domain,ok:=question(query)
-	if !ok||len(scope.aliases())==0{return "transport_scope_unavailable"}
+	if !ok||len(scope.aliases())==0{return "transport_scope_unavailable", ""}
 	n.mu.Lock();defer n.mu.Unlock()
-	if !n.refreshLocked(){return "transport_inactive"}
-	if gen!=n.generation{return "transport_generation_changed"}
+	if !n.refreshLocked(){return "transport_inactive", ""}
+	if gen!=n.generation{return "transport_generation_changed", ""}
 	now:=time.Now()
 	n.pruneLocked(now)
 	touched:=map[string]bool{}
 	var pending []nativeLease
 	minExpires:=answerAt.Add(ttl)
 	for _,a:=range ips{
-		if !nativePublic(a){return "transport_nonpublic_address"}
+		if !nativePublic(a){return "transport_nonpublic_address", ""}
 		for _,client:=range scope.aliases(){
-			if n.conflicts[nativeConflictKey(client,a)].After(now)||n.conflicts[client+"|*"].After(now){return "transport_conflict"}
+			if until := n.conflicts[nativeConflictKey(client,a)]; until.After(now) {
+				return "transport_conflict", fmt.Sprintf("address=%s kind=address_quarantine remaining_ms=%d", a, until.Sub(now).Milliseconds())
+			}
+			if until := n.conflicts[client+"|*"]; until.After(now) {
+				return "transport_conflict", fmt.Sprintf("address=%s kind=client_wildcard remaining_ms=%d", a, until.Sub(now).Milliseconds())
+			}
 		}
 		set,element:=scope.key(section,a)
-		if set==""{return "transport_scope_unavailable"}
+		if set==""{return "transport_scope_unavailable", ""}
 		expires:=answerAt.Add(ttl)
 		for _,old:=range n.leases{
 			if !sameNativeClient(old.scope,scope)||old.address!=a{continue}
@@ -340,41 +358,41 @@ func (n *nativeBypass) installReason(gen uint64,profile relayProfile,src netip.A
 				if len(n.conflicts)>nativeLeaseLimit {
 					n.blocked=true
 					n.disableLocked(fmt.Errorf("too many conflicting addresses"))
-					return "transport_lease_limit"
+					return "transport_lease_limit", ""
 				}
-				if !n.commitLocked(touched){return "transport_nft_error"}
-				return "transport_conflict"
+				if !n.commitLocked(touched){return "transport_nft_error", ""}
+				return "transport_conflict", fmt.Sprintf("address=%s kind=section_or_scope_conflict old_set=%s requested_set=%s", a, old.set, set)
 			}
 			// A new reply must not shorten a still-cached earlier Direct answer.
 			if old.expires.After(expires){expires=old.expires}
 		}
-		if expires.Sub(now)<nativeLeaseMargin+3*time.Second{return "transport_short_ttl"}
+		if expires.Sub(now)<nativeLeaseMargin+3*time.Second{return "transport_short_ttl", ""}
 		if expires.Before(minExpires){minExpires=expires}
 		pending=append(pending,nativeLease{set:set,element:element,scope:scope,domain:domain,address:a,expires:expires})
 	}
 	newKeys:=map[string]bool{}
 	for _,l:=range pending{key:=l.set+"|"+l.element;if _,exists:=n.leases[key];!exists{newKeys[key]=true}}
-	if len(n.leases)+len(newKeys)>nativeLeaseLimit || len(n.conflicts)>nativeLeaseLimit{return "transport_lease_limit"}
+	if len(n.leases)+len(newKeys)>nativeLeaseLimit || len(n.conflicts)>nativeLeaseLimit{return "transport_lease_limit", ""}
 	previous:=map[string]nativeLease{}
 	for _,l:=range pending{
 		key:=l.set+"|"+l.element
 		if old,exists:=n.leases[key];exists{previous[key]=old}
 		n.leases[key]=l;touched[l.set]=true
 	}
-	if !n.commitLocked(touched){return "transport_nft_error"}
+	if !n.commitLocked(touched){return "transport_nft_error", ""}
 	remaining:=int((time.Until(minExpires)-nativeLeaseMargin)/time.Second)-1
 	if remaining<1{
 		for _,l:=range pending{delete(n.leases,l.set+"|"+l.element)}
 		for key,old:=range previous{n.leases[key]=old}
 		n.commitLocked(touched)
-		return "transport_short_ttl"
+		return "transport_short_ttl", ""
 	}
 	for _,offset:=range offsets{
 		if binary.BigEndian.Uint32(reply[offset:offset+4])>uint32(remaining){
 			binary.BigEndian.PutUint32(reply[offset:offset+4],uint32(remaining))
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // Observe non-Direct real DNS answers even before a Direct lease exists.
@@ -387,7 +405,12 @@ func (n *nativeBypass) observeFallback(profile relayProfile,src netip.Addr,query
 	if len(scope.aliases())==0{return}
 	answerAt:=time.Now()
 	ips,ttl,offsets,err:=nativeAnswer(query,reply)
-	if err!=nil&&(len(reply)<12||ipU16(reply,6)==0){return}
+	if err != nil {
+		if len(reply) < 12 || ipU16(reply,6) == 0 { return }
+		// A validated CNAME chain ending in NODATA contains no destination
+		// address. It must not revoke unrelated leases for this client.
+		if ipCNAMEOnlyReply(query, reply) { return }
+	}
 	// A conflict must last as long as any of the unmodified core records.
 	for _,offset:=range offsets{
 		t:=time.Duration(binary.BigEndian.Uint32(reply[offset:offset+4]))*time.Second

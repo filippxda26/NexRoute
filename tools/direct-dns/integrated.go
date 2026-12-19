@@ -664,13 +664,20 @@ func (p *policy) forwardWith(profile relayProfile, network string, src netip.Add
 	// Admission stays bounded at ingress. Only actual resolver work holds a
 	// path slot; never retain the Native slot during a core exchange.
 	nativeHeld:=false
+	var nativeAcquired time.Time
 	takeNative:=func()bool{
 		if nativeHeld{return true}
 		nativeHeld=p.acquirePath("native",network,src)
+		if nativeHeld { nativeAcquired=time.Now() }
 		return nativeHeld
 	}
 	releaseNative:=func(){
-		if nativeHeld{p.releasePath("native",network,src);nativeHeld=false}
+		if nativeHeld{
+			elapsed:=time.Since(nativeAcquired)
+			p.releasePath("native",network,src)
+			nativeHeld=false
+			p.relayStats.recordNativeTiming(elapsed)
+		}
 	}
 	defer releaseNative()
 	// The explicit full-bypass mode uses the ordered matcher for both domain
@@ -680,6 +687,7 @@ func (p *policy) forwardWith(profile relayProfile, network string, src netip.Add
 		if !takeNative(){return nil,errDNSOverload}
 		event := p.history.begin(profile, network, src, msg, time.Now())
 		response, err = resolve(10*time.Second)
+		releaseNative()
 		p.history.finish(event, response, err)
 		return response, err
 	}
@@ -704,6 +712,7 @@ func (p *policy) forwardWith(profile relayProfile, network string, src netip.Add
 				return nil,errDNSOverload
 			}
 			response, err = resolve(10*time.Second)
+			releaseNative()
 			if err == nil { p.native.observeFallback(profile, src, msg, response) }
 			p.history.finish(ipEvent, response, err)
 			return response, err
@@ -721,14 +730,18 @@ func (p *policy) forwardWith(profile relayProfile, network string, src netip.Add
 			start := time.Now()
 			real, probeErr := resolve(1500*time.Millisecond)
 			ipEvent.ResolveMS = time.Since(start).Milliseconds()
+			// Ingress still bounds pending matching and nft work. Do not
+			// count them as in-flight DNS resolver exchanges.
+			releaseNative()
 			if probeErr == nil {
 				req.Probe, req.Reply = false, real
 				match = check(req)
 				ipEvent.MatchUS += match.MatchUS
 				if match.Direct && p.native != nil {
-					if reason:=p.native.installReason(generation,profile,src,msg,real,match.Section);reason!=""{
+					if reason,detail:=p.native.installReasonDetail(generation,profile,src,msg,real,match.Section);reason!=""{
 						match.Direct=false
 						match.Reason=reason
+						match.Detail=detail
 					}
 				}
 				if match.Direct {
@@ -741,14 +754,18 @@ func (p *policy) forwardWith(profile relayProfile, network string, src netip.Add
 		}
 		ipEvent.Outcome, ipEvent.Rule, ipEvent.Reason = "fallback", match.Rule, match.Reason
 		fallbackSection = match.Section
+		ipEvent.Detail = match.Detail
 		ipEvent.IPs = match.IPs
 		defer func(){ p.history.finish(ipEvent, response, err) }()
 	}
 	releaseNative()
 	if !p.acquirePath("core",network,src){return nil,errDNSOverload}
-	defer p.releasePath("core",network,src)
 	if ipEvent.IPMatch{p.noteFallback(network,ipEvent,fallbackSection)}
-	response, err = fallback()
+	// Always release the core resolver slot before local lease accounting.
+	func() {
+		defer p.releasePath("core",network,src)
+		response, err = fallback()
+	}()
 	if p.native != nil && err == nil {
 		p.native.observeFallback(profile, src, msg, response)
 	}

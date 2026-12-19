@@ -85,6 +85,7 @@ type dnsRelayStats struct {
 	overloads map[string]uint64
 	fallbacks map[string]uint64
 	fallbackPending map[string]dnsFallbackBatch
+	nativeTiming dnsNativeTiming
 }
 
 func (p *policy) ingressQuota(network string) *relayQuota {
@@ -112,12 +113,33 @@ func (p *policy) noteOverloadAt(network,stage,reason string) {
 // incompatible matcher returns arbitrary text.
 const fallbackLogInterval = time.Minute
 
+type dnsNativeTiming struct {
+	count uint64
+	total, longest time.Duration
+}
+func (s *dnsRelayStats) recordNativeTiming(elapsed time.Duration) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.nativeTiming.count++
+	s.nativeTiming.total += elapsed
+	if elapsed > s.nativeTiming.longest { s.nativeTiming.longest = elapsed }
+}
+func (s *dnsRelayStats) takeNativeTiming() dnsNativeTiming {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := s.nativeTiming
+	s.nativeTiming = dnsNativeTiming{}
+	return out
+}
+
 // A batch contains just one representative event (the latest), not an
 // unbounded set of queried names or a copy of the full DNS history.
 type dnsFallbackBatch struct {
 	protocol, reason string
-	domain, rule, section, action string
+	domain, rule, section, action, detail string
 	qtype uint16
+	resolveMS int64
+	resolutionAttempted bool
 	total, delta uint64
 }
 
@@ -167,6 +189,9 @@ func (p *policy) noteFallback(network string, event dnsHistoryEvent, section str
 		rule: boundedFallbackText(event.Rule, 256),
 		section: boundedFallbackText(sectionID, 128),
 		action: boundedFallbackText(action, 32),
+		detail: boundedFallbackText(event.Detail, 256),
+		resolveMS: event.ResolveMS,
+		resolutionAttempted: event.ResolutionAttempted,
 	}
 	key := network + "_" + reason
 	stats := &p.relayStats
@@ -204,9 +229,12 @@ func (s *dnsRelayStats) takeFallbackBatches() []dnsFallbackBatch {
 }
 
 func (p *policy) flushFallbackLogs() {
+	if timing := p.relayStats.takeNativeTiming(); timing.count > 0 {
+		relayLog(syslog.LOG_INFO, "native DNS resolver summary: completed=%d mean_slot_ms=%d max_slot_ms=%d", timing.count, (timing.total/time.Duration(timing.count)).Milliseconds(), timing.longest.Milliseconds())
+	}
 	for _, b := range p.relayStats.takeFallbackBatches() {
-		relayLog(syslog.LOG_INFO, "native DNS fallback summary: protocol=%s reason=%s fallback_delta=%d fallback_total=%d sample_domain=%q sample_qtype=%d sample_section=%q sample_section_action=%q sample_rule=%q path=core",
-			b.protocol, b.reason, b.delta, b.total, b.domain, b.qtype, b.section, b.action, b.rule)
+		relayLog(syslog.LOG_INFO, "native DNS fallback summary: protocol=%s reason=%s fallback_delta=%d fallback_total=%d sample_domain=%q sample_qtype=%d sample_section=%q sample_section_action=%q sample_rule=%q sample_detail=%q sample_resolution_attempted=%t sample_resolve_ms=%d path=core",
+			b.protocol, b.reason, b.delta, b.total, b.domain, b.qtype, b.section, b.action, b.rule, b.detail, b.resolutionAttempted, b.resolveMS)
 	}
 }
 

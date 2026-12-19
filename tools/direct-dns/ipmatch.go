@@ -51,6 +51,7 @@ type ipMatchResult struct {
 	Version int
 	Probe, Direct bool
 	Rule, Reason string
+	Detail string `json:",omitempty"`
 	Section string
 	IPs []string
 	MatchUS int64
@@ -460,7 +461,7 @@ func (m *ipMatcher) decision(req ipMatchRequest)(out ipMatchResult){
 		out.Reason="no_ip_candidate";return
 	}
 	ips,err:=ipAnswerIPs(req.Query,req.Reply)
-	if err!=nil{out.Reason="unsupported_dns_response";return}
+	if err!=nil{out.Reason="unsupported_dns_response";out.Detail=err.Error();return}
 	for _,a:=range ips{out.IPs=append(out.IPs,a.String())}
 	winner:=-1
 	var rules []string
@@ -515,10 +516,12 @@ func ipReadName(b []byte,start int,compression bool)(string,int,error){
 // question. Unsupported records, unrelated owners, loops, DNSSEC,
 // truncation and unusual sections stay in the core.
 func ipAnswerIPs(query,reply []byte)([]netip.Addr,error){
-	bad:=errors.New("invalid or unsupported DNS reply")
-	if len(query)<12||len(reply)<12||len(query)>65535||len(reply)>65535{return nil,bad}
-	if query[2]&0xfa!=0||ipU16(query,4)!=1||ipU16(query,6)!=0||ipU16(query,8)!=0{return nil,bad}
-	if ipU16(query,0)!=ipU16(reply,0)||reply[2]&0xfa!=0x80||reply[3]&0x0f!=0||ipU16(reply,4)!=1{return nil,bad}
+	bad:=errors.New("malformed_or_unsupported_record")
+	if len(query)<12||len(reply)<12||len(query)>65535||len(reply)>65535{return nil,errors.New("invalid_message_size")}
+	if query[2]&0xfa!=0||ipU16(query,4)!=1||ipU16(query,6)!=0||ipU16(query,8)!=0{return nil,errors.New("unsupported_query_shape")}
+	if ipU16(query,0)!=ipU16(reply,0)||reply[2]&0xf8!=0x80||ipU16(reply,4)!=1{return nil,errors.New("invalid_response_header")}
+	if reply[2]&2!=0{return nil,errors.New("truncated_response")}
+	if rcode:=reply[3]&0x0f;rcode!=0{return nil,fmt.Errorf("response_rcode_%d",rcode)}
 	name,end,err:=ipReadName(query,12,false)
 	if err!=nil||name==""||end+4>len(query){return nil,bad}
 	typ:=ipU16(query,end)
@@ -527,7 +530,12 @@ func ipAnswerIPs(query,reply []byte)([]netip.Addr,error){
 	if err!=nil||rn!=name||off+4>len(reply)||ipU16(reply,off)!=typ||ipU16(reply,off+2)!=1{return nil,bad}
 	off+=4
 	count:=int(ipU16(reply,6))
-	if count==0||count>128||ipU16(reply,8)!=0{return nil,bad}
+	if count==0{return nil,errors.New("no_address_answer")}
+	if count>128{return nil,errors.New("answer_record_limit")}
+	if ipU16(reply,8)!=0{
+		if ipCNAMEOnlyReply(query,reply){return nil,errors.New("cname_only_nodata")}
+		return nil,errors.New("authority_records")
+	}
 	aliases:=map[string]string{}
 	addresses:=map[string][]netip.Addr{}
 	for i:=0;i<count;i++{
@@ -541,7 +549,8 @@ func ipAnswerIPs(query,reply []byte)([]netip.Addr,error){
 			if e!=nil||target==""||after!=off+n||aliases[owner]!=""||len(addresses[owner])>0{return nil,bad}
 			aliases[owner]=target
 		}else{
-			if rtype!=typ||aliases[owner]!=""{return nil,bad}
+			if rtype!=typ{return nil,fmt.Errorf("unsupported_answer_type_%d",rtype)}
+			if aliases[owner]!=""{return nil,bad}
 			var a netip.Addr
 			if typ==1&&n==4{a=netip.AddrFrom4([4]byte(reply[off:off+n]))}else if typ==28&&n==16{a=netip.AddrFrom16([16]byte(reply[off:off+n]))}else{return nil,bad}
 			if a.Is4In6(){return nil,bad}
@@ -549,15 +558,69 @@ func ipAnswerIPs(query,reply []byte)([]netip.Addr,error){
 		}
 		off+=n
 	}
-	if !ipValidTail(reply,off){return nil,bad}
+	if !ipValidTail(reply,off){return nil,errors.New("unsupported_additional_records")}
 	seen:=map[string]bool{}
 	for aliases[name]!=""{
 		if seen[name]||len(seen)>=16{return nil,bad}
 		seen[name]=true
 		name=aliases[name]
 	}
-	if len(seen)!=len(aliases)||len(addresses)!=1||len(addresses[name])==0{return nil,bad}
+	if len(seen)!=len(aliases){return nil,errors.New("unrelated_cname_chain")}
+	if len(addresses)==0{return nil,errors.New("cname_only_nodata")}
+	if len(addresses)!=1||len(addresses[name])==0{return nil,errors.New("unrelated_address_records")}
 	return addresses[name],nil
+}
+// Recognize only a complete, matching A/AAAA NOERROR response containing
+// a single CNAME chain and no addresses. Optional authority SOA and OPT
+// are parsed structurally; anything ambiguous retains the wildcard barrier.
+// This does not make the response eligible for a Native Direct lease.
+func ipCNAMEOnlyReply(query, reply []byte) bool {
+	if len(query)<12 || len(reply)<12 || len(query)>65535 || len(reply)>65535 ||
+		query[2]&0xfa!=0 || ipU16(query,4)!=1 || ipU16(query,6)!=0 || ipU16(query,8)!=0 ||
+		ipU16(query,0)!=ipU16(reply,0) || reply[2]&0xfa!=0x80 || reply[3]&0x0f!=0 || ipU16(reply,4)!=1 {
+		return false
+	}
+	name, end, err := ipReadName(query,12,false)
+	if err!=nil || name=="" || end+4>len(query) || !ipValidTail(query,end+4) {return false}
+	typ:=ipU16(query,end)
+	if (typ!=1 && typ!=28) || ipU16(query,end+2)!=1 {return false}
+	rn, off, err:=ipReadName(reply,12,true)
+	if err!=nil || rn!=name || off+4>len(reply) || ipU16(reply,off)!=typ || ipU16(reply,off+2)!=1 {return false}
+	off+=4
+	count, authority:=int(ipU16(reply,6)),int(ipU16(reply,8))
+	if count==0 || count>128 || authority>1 {return false}
+	aliases:=map[string]string{}
+	for j:=0;j<count;j++{
+		owner,next,e:=ipReadName(reply,off,true)
+		if e!=nil || owner=="" || next+10>len(reply) || ipU16(reply,next)!=5 || ipU16(reply,next+2)!=1 || aliases[owner]!="" {return false}
+		off=next+10
+		limit:=off+int(ipU16(reply,next+8))
+		if limit>len(reply){return false}
+		target,after,e:=ipReadName(reply,off,true)
+		if e!=nil || target=="" || after!=limit {return false}
+		aliases[owner]=target
+		off=limit
+	}
+	seen:=map[string]bool{}
+	for aliases[name]!=""{
+		if seen[name] || len(seen)>=16 {return false}
+		seen[name]=true
+		name=aliases[name]
+	}
+	if len(seen)!=len(aliases){return false}
+	if authority==1{
+		_,next,e:=ipReadName(reply,off,true)
+		if e!=nil || next+10>len(reply) || ipU16(reply,next)!=6 || ipU16(reply,next+2)!=1 {return false}
+		off=next+10
+		limit:=off+int(ipU16(reply,next+8))
+		if limit>len(reply){return false}
+		_,after,e:=ipReadName(reply,off,true)
+		if e!=nil || after>=limit{return false}
+		_,after,e=ipReadName(reply,after,true)
+		if e!=nil || after+20!=limit{return false}
+		off=limit
+	}
+	return ipValidTail(reply,off)
 }
 func ipValidTail(b []byte,off int)bool{
 	switch ipU16(b,10){
