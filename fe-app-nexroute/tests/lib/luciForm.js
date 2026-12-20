@@ -731,6 +731,7 @@ export function createHarness(
     rpc: { declare: () => () => Promise.resolve({}) },
     console: {
       log: (...args) => messages.push(args.join(' ')),
+      debug: (...args) => messages.push(args.join(' ')),
       info: (...args) => messages.push(args.join(' ')),
       warn: (...args) => messages.push(args.join(' ')),
       error: (...args) => messages.push(args.join(' ')),
