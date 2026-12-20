@@ -111,6 +111,11 @@ var DOMAIN_LIST_INCLUDES = {
 var COMMAND_TIMEOUT = 1e4;
 var MONOSPACE_FONT = 'ui-monospace, "Cascadia Mono", "SF Mono", SFMono-Regular, Menlo, Consolas, "DejaVu Sans Mono", "Liberation Mono", monospace';
 
+// src/nexroute/helpers/coreDisplayName.ts
+function coreDisplayName(name) {
+  return name || "sing-box";
+}
+
 // src/helpers/element.ts
 function element(...args) {
   if (args.length >= 3 && (typeof args[2] === "string" || typeof args[2] === "number")) {
@@ -142,7 +147,7 @@ function render() {
           [
             textE("b", {}, _("Installed versions")),
             versionRow("NexRoute", "components-nexroute-version"),
-            versionRow("sing-box-NexRoute", "components-core-version")
+            versionRow(coreDisplayName(), "components-core-version")
           ]
         ),
         textE("div", {
@@ -3773,7 +3778,7 @@ function createInstallerRun(options) {
 // src/nexroute/tabs/components/removeDialog.ts
 function removedPackages(info) {
   if (!info.loaded) {
-    return ["NexRoute", info.sing_box_name || "sing-box-forkop"];
+    return ["NexRoute", coreDisplayName(info.sing_box_name)];
   }
   const packages = [
     info.nexroute_version ? `NexRoute ${info.nexroute_version}` : "NexRoute"
@@ -3782,7 +3787,7 @@ function removedPackages(info) {
   if (version === "not installed") {
     return packages;
   }
-  let core = info.sing_box_name || "sing-box-forkop";
+  let core = coreDisplayName(info.sing_box_name);
   if (version && version !== "unknown") {
     core += ` ${version}`;
   }
@@ -4556,7 +4561,7 @@ function initController() {
       loaded ? info.nexroute_version : ""
     );
     part(root, "components-core-version-name").replaceChildren(
-      loaded && info.sing_box_name ? info.sing_box_name : "sing-box-forkop"
+      coreDisplayName(loaded ? info.sing_box_name : void 0)
     );
     const core = part(root, "components-core-version");
     core.replaceChildren(loaded ? info.sing_box_version : "");
@@ -12883,8 +12888,9 @@ function nexrouteItem(data) {
 function coreItem(data) {
   const key = _("Core");
   const { installed, binary, version, variant, outdated, required: required2, problem } = data.core;
+  const name = coreDisplayName(data.core.name);
   if (!installed) {
-    return finding("error", key, _("sing-box-forkop is not installed"));
+    return finding("error", key, _("%s is not installed").format(name));
   }
   if (!binary) {
     return finding("error", key, problem);
@@ -12893,14 +12899,15 @@ function coreItem(data) {
     return finding(
       "error",
       key,
-      _("sing-box %s, not sing-box-forkop").format(binary)
+      _("sing-box %s is not a NexRoute core").format(binary)
     );
   }
   if (outdated) {
     return finding(
       "error",
       key,
-      _("sing-box-forkop %s is outdated: %s or newer is needed").format(
+      _("%s %s is outdated: %s or newer is needed").format(
+        name,
         version,
         required2
       )
@@ -12912,7 +12919,7 @@ function coreItem(data) {
   return finding(
     "success",
     key,
-    variant ? _("sing-box-forkop %s (%s)").format(version, variant) : _("sing-box-forkop %s").format(version)
+    variant ? `${name} ${version} (${variant})` : `${name} ${version}`
   );
 }
 function conflictItems(data) {
@@ -14003,7 +14010,7 @@ function reportText(input, attachments) {
     versions.push(`LuCI ${input.luciVersion}`);
   }
   versions.push(
-    `${systemInfo.sing_box_name || "sing-box"} ${systemInfo.sing_box_version}` + (systemInfo.sing_box_variant ? ` (${systemInfo.sing_box_variant})` : "")
+    `${coreDisplayName(systemInfo.sing_box_name)} ${systemInfo.sing_box_version}` + (systemInfo.sing_box_variant ? ` (${systemInfo.sing_box_variant})` : "")
   );
   const system = [
     versions.join(" \xB7 "),
@@ -14697,7 +14704,7 @@ function renderDiagnosticSystemInfoWidget() {
     { key: "NexRoute", value: nexrouteVersion },
     ...diagnosticsSystemInfo.loaded && luciVersion !== nexrouteVersion ? [{ key: "LuCI", value: luciVersion }] : [],
     {
-      key: diagnosticsSystemInfo.sing_box_name || "sing-box",
+      key: coreDisplayName(diagnosticsSystemInfo.sing_box_name),
       value: formatSingBoxVersion(diagnosticsSystemInfo),
       badge: diagnosticsSystemInfo.sing_box_variant
     },
@@ -17665,7 +17672,25 @@ function render5() {
             checked: true
           }),
           textE("span", {}, _("Auto refresh"))
-        ])
+        ]),
+        textE(
+          "label",
+          {
+            class: "fkp_logs-page__checkbox",
+            title: _(
+              "Grouping affects the display only; copied and downloaded logs remain complete."
+            )
+          },
+          [
+            textE("input", {
+              id: "logs-group-errors",
+              class: "cbi-input-checkbox",
+              type: "checkbox",
+              checked: true
+            }),
+            textE("span", {}, _("Group repeated EOF errors"))
+          ]
+        )
       ]),
       textE("div", { class: "fkp_logs-page__actions" }, [
         textE(
@@ -17708,6 +17733,59 @@ function filterLogText(text8, query) {
     return !normalizedQuery || line.toLowerCase().includes(normalizedQuery);
   }).join("\n");
 }
+function groupConnectionErrors(text8) {
+  const result = [];
+  let entries = /* @__PURE__ */ new Map();
+  let pending = [];
+  let window2 = "";
+  function flush() {
+    const emitted = /* @__PURE__ */ new Set();
+    for (const { line, entry } of pending) {
+      if (entry.count < 3) {
+        result.push(line);
+      } else if (!emitted.has(entry)) {
+        emitted.add(entry);
+        const summary = _("Repeated connection EOF via %s: %s errors").format(
+          entry.outbound,
+          String(entry.count)
+        );
+        result.push(`${entry.prefix} ${summary}`);
+      }
+    }
+    entries = /* @__PURE__ */ new Map();
+    pending = [];
+  }
+  for (const line of text8.split("\n")) {
+    const match = line.match(
+      /^(.+ \d{2}:\d{2}:\d{2} \d{4} daemon\.err sing-box\[\d+\]:) ERROR\[\d+\] \[\d+ [^\]]+\] connection: (?:open connection to .+|listen packet connection using\s*) using outbound\/(.+): EOF$/
+    );
+    if (!match) {
+      flush();
+      window2 = "";
+      if (line) result.push(line);
+      continue;
+    }
+    const prefix = match[1];
+    const bucket = prefix.replace(
+      /(\d{2}:\d{2}:\d)\d /,
+      (_2, part2) => part2 + "0 "
+    );
+    if (bucket !== window2) {
+      flush();
+      window2 = bucket;
+    }
+    const outbound = match[2];
+    let entry = entries.get(outbound);
+    if (!entry) {
+      entry = { count: 0, outbound, prefix };
+      entries.set(outbound, entry);
+    }
+    entry.count += 1;
+    pending.push({ line, entry });
+  }
+  flush();
+  return result.join("\n");
+}
 
 // src/nexroute/tabs/logs/initController.ts
 var AUTO_REFRESH_INTERVAL_MS = 2e3;
@@ -17736,8 +17814,10 @@ function renderActionButton2(id, label, disabled) {
 function renderLogs(scrollToTop = false) {
   const output = element2("logs-output");
   const visibleLogs = getVisibleLogs();
+  const compact = element2("logs-group-errors").checked;
+  const displayedLogs = compact ? groupConnectionErrors(visibleLogs) : visibleLogs;
   const searching = getSearchQuery().trim() !== "";
-  output.textContent = visibleLogs || (rawLogs ? _("No logs match the current filters") : _("No logs available"));
+  output.textContent = displayedLogs || (rawLogs ? _("No logs match the current filters") : _("No logs available"));
   output.classList.toggle("fkp_logs-page__output--empty", !visibleLogs);
   renderActionButton2(
     "logs-copy",
@@ -17835,6 +17915,9 @@ async function initController5() {
   await onMount("logs-status");
   const autoRefresh = element2("logs-auto-refresh");
   autoRefresh.checked = true;
+  const groupErrors = element2("logs-group-errors");
+  groupErrors.checked = true;
+  groupErrors.addEventListener("change", () => renderLogs(true));
   document.querySelector(".fkp_logs-page__search-icon")?.replaceChildren(renderSearchIcon24());
   element2("logs-search").addEventListener("input", () => renderLogs(true));
   autoRefresh.addEventListener("change", () => {
@@ -24273,6 +24356,28 @@ function addDestinationField(section2, name, label, placeholder, analyze, descri
   return o;
 }
 
+// src/nexroute/tabs/sections/directDnsStatus.ts
+function directDnsAvailable(data) {
+  return data?.installed === true && data.relay === true && data.compatible === true;
+}
+function directDnsDescription(description, data) {
+  let status = _("Could not check IP matcher availability.");
+  if (typeof data?.installed === "boolean") {
+    if (!data.installed) {
+      status = _(
+        "IP matcher not installed; normal Direct DNS remains available."
+      );
+    } else if (!data.relay) {
+      status = _("Native Direct DNS relay is not installed.");
+    } else if (!data.compatible) {
+      status = _("IP matcher and relay versions are incompatible.");
+    } else {
+      status = _("IP matcher available; apply settings to activate.");
+    }
+  }
+  return `${status} ${description}`;
+}
+
 // src/nexroute/tabs/sections/providers.ts
 function providerTypeChoices() {
   return [
@@ -28502,6 +28607,20 @@ function createSectionContent(section2) {
     populateActionOptionValues(this, value);
     return value;
   };
+  o = section2.taboption(
+    "settings",
+    form.Flag,
+    "disable_quic",
+    _("Disable QUIC for this section"),
+    _(
+      "Reject only matching QUIC traffic. Connection keeps its normal route; Block lets other protocols continue to the next section."
+    )
+  );
+  o.default = "0";
+  o.rmempty = false;
+  o.modalonly = true;
+  o.depends("action", "connection");
+  o.depends("action", "block");
   const ipmatchDescription = _(
     "For matching rules of this Direct section only, resolve through system DNS and bypass sing-box for subsequent TCP/UDP connections to verified addresses. Other traffic retains its normal routing. Temporary rules are scoped to the client and DNS lifetime; unsupported or detected conflicting answers fall back to sing-box."
   );
@@ -28518,7 +28637,9 @@ function createSectionContent(section2) {
   o.depends("action", "direct");
   o.modalonly = true;
   o.forcewrite = true;
+  o.readonly = true;
   o.write = function(sectionId, value) {
+    if (this.readonly) return;
     const enabled = value === "1" ? "1" : "0";
     for (const key of ["direct_dns_native", "direct_ipmatch"]) {
       if (uci.get(NEXROUTE_UCI_PACKAGE, sectionId, key) !== enabled) {
@@ -28530,27 +28651,16 @@ function createSectionContent(section2) {
     }
   };
   o.load = async function(sectionId) {
+    this.readonly = true;
     const result = await callBaseMethod(
       NexRoute.AvailableMethods.DIRECT_DNS_IPMATCH_STATUS,
       [],
       "/usr/bin/nexroute",
       { timeout: 5e3 }
     );
-    let status = _("Could not check IP matcher availability.");
-    if (result.success && typeof result.data?.installed === "boolean") {
-      if (!result.data.installed) {
-        status = _(
-          "IP matcher not installed; normal Direct DNS remains available."
-        );
-      } else if (!result.data.relay) {
-        status = _("Native Direct DNS relay is not installed.");
-      } else if (!result.data.compatible) {
-        status = _("IP matcher and relay versions are incompatible.");
-      } else {
-        status = _("IP matcher available; apply settings to activate.");
-      }
-    }
-    this.description = ipmatchDescription + " " + status;
+    const status = result.success ? result.data : void 0;
+    this.readonly = !directDnsAvailable(status);
+    this.description = directDnsDescription(ipmatchDescription, status);
     const configured = uci.get(
       NEXROUTE_UCI_PACKAGE,
       sectionId,
@@ -30999,6 +31109,17 @@ function addTrafficOptions(section2) {
     _("Disable QUIC"),
     _("Disables QUIC for compatibility and to fix video streaming")
   );
+  o.default = "0";
+  o.rmempty = false;
+  o = section2.option(
+    form.Flag,
+    "auto_quic",
+    _("Automatic QUIC fallback"),
+    _(
+      "Temporarily reject QUIC for domains with repeated unanswered UDP flows and working TCP"
+    )
+  );
+  o.depends("disable_quic", "0");
   o.default = "0";
   o.rmempty = false;
   o = section2.option(
