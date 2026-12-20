@@ -3097,3 +3097,9 @@ msgstr "Автоматическое отключение QUIC для пробл
 
 msgid "Temporarily reject QUIC for domains with repeated unanswered UDP flows and working TCP"
 msgstr "Временно отклоняет QUIC для доменов с повторными UDP-соединениями без ответа и работающим TCP"
+
+msgid "Disable QUIC for this section"
+msgstr "Отключить QUIC для этой секции"
+
+msgid "Reject only matching QUIC traffic. Connection keeps its normal route; Block lets other protocols continue to the next section."
+msgstr "Отклоняет только совпадающий QUIC-трафик. Connection сохраняет обычный маршрут, Block передаёт остальные протоколы следующим секциям."

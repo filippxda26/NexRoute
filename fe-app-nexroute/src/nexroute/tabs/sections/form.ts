@@ -192,6 +192,21 @@ export function createSectionContent(section: CBISection) {
     return value;
   };
 
+  o = section.taboption(
+    'settings',
+    form.Flag,
+    'disable_quic',
+    _('Disable QUIC for this section'),
+    _(
+      'Reject only matching QUIC traffic. Connection keeps its normal route; Block lets other protocols continue to the next section.',
+    ),
+  );
+  o.default = '0';
+  o.rmempty = false;
+  o.modalonly = true;
+  o.depends('action', 'connection');
+  o.depends('action', 'block');
+
   const ipmatchDescription = _(
     'For matching rules of this Direct section only, resolve through system DNS and bypass sing-box for subsequent TCP/UDP connections to verified addresses. Other traffic retains its normal routing. Temporary rules are scoped to the client and DNS lifetime; unsupported or detected conflicting answers fall back to sing-box.',
   );

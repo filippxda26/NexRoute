@@ -1635,6 +1635,37 @@ function add_port_matchers(rule, section) {
         rule.port_range = port_ranges;
 }
 
+// Insert the rejection at the same priority as the section's regular rule.
+// For rule sets, keep the QUIC constraint in a separate AND branch: a
+// protocol or transport condition in a rule set must not widen the rejection.
+// The first branch still holds the inbound, so server rule cloning works.
+function add_section_route_rule(config, section, rule) {
+    let action = option(section, "action", "");
+    if (bool_option(section, "disable_quic", false) &&
+        (connections.is_connections_action(action) || action == "block")) {
+        let reject = copy_matchers(rule);
+        delete reject.outbound;
+        reject.action = "reject";
+        if (rule.type == "logical") {
+            reject.rules = [ ...rule.rules, { protocol: "quic" } ];
+        }
+        else if (rule.rule_set != null) {
+            let identity = copy_matchers(rule);
+            delete identity.action;
+            delete identity.outbound;
+            reject = { type: "logical", mode: "and", rules: [ identity, { protocol: "quic" } ], action: "reject" };
+        }
+        else
+            reject.protocol = "quic";
+        push(config.route.rules, reject);
+        // A QUIC-only Block must fall through to later sections for TCP and
+        // for UDP protocols other than QUIC.
+        if (action == "block")
+            return;
+    }
+    push(config.route.rules, rule);
+}
+
 function add_fully_routed_ips_rules(config, section) {
     let devices = connections.device_matchers(section, "fully_routed_ips");
     if (!devices.selected)
@@ -1654,7 +1685,7 @@ function add_fully_routed_ips_rules(config, section) {
         if (target.outbound)
             route_rule.outbound = target.outbound;
         apply_matchers(route_rule, device_matchers);
-        push(config.route.rules, route_rule);
+        add_section_route_rule(config, section, route_rule);
     }
 }
 
@@ -1743,7 +1774,7 @@ function add_combined_route_for_section(config, section) {
         for (let device_matchers in device_matcher_variants(section, "source_ip_cidr", false)) {
             let device_route_rule = copy_matchers(route_rule);
             apply_matchers(device_route_rule, device_matchers);
-            push(config.route.rules, constrain_rule_set_by_section(device_route_rule, target));
+            add_section_route_rule(config, section, constrain_rule_set_by_section(device_route_rule, target));
         }
 
     let rewrite_ttl = int_option(runtime_settings(), "dns_rewrite_ttl", "60");
