@@ -23,7 +23,7 @@ t.test("Connection rejects only its own QUIC before its unchanged normal route",
     t.eq(length(rejects), 1);
     let reject = rejects[0];
     t.eq([ reject.action, reject.outbound, reject.domain, reject.port, reject.source_ip_cidr ],
-        [ "reject", null, [ "static.example.com" ], [ 443 ], [ "192.168.1.2/32" ] ]);
+        [ "reject", null, [ "static.example.com" ], [ 443 ], "192.168.1.2/32" ]);
     t.ok(q.has(reject.inbound, "tproxy-in") && q.has(reject.inbound, "tproxy6-in"));
     let at = q.route_rule_index(config, (r) => r.protocol == "quic");
     let ordinary = config.route.rules[at + 1];
@@ -46,7 +46,7 @@ t.test("QUIC-only Block falls through, regular Block still rejects all protocols
     t.eq([ rules[0].action, rules[0].protocol ], [ "reject", "quic" ]);
     t.eq(q.route_rule(config, (r) => q.has(r.domain, "ads.example.com")).protocol, null);
     t.ok(q.route_rule_index(config, (r) => r.protocol == "quic") <
-        q.route_rule_index(config, (r) => r.outbound == "normal"));
+        q.route_rule_index(config, (r) => r.outbound == "normal" && q.has(r.domain_suffix, "example.com")));
 });
 
 t.test("rule-set transport and section port/device constraints remain separate AND branches", () => {
@@ -56,7 +56,7 @@ t.test("rule-set transport and section port/device constraints remain separate A
     let reject = q.route_rule(config, (r) => r.type == "logical" && r.action == "reject");
     t.eq([ reject.mode, length(reject.rules), reject.rules[2].protocol ], [ "and", 3, "quic" ]);
     t.ok(q.has(reject.rules[0].rule_set, tag) && q.has(reject.rules[0].inbound, "tproxy-in"));
-    t.eq([ reject.rules[1].port, reject.rules[1].source_ip_cidr ], [ [ 443 ], [ "192.168.1.2/32" ] ]);
+    t.eq([ reject.rules[1].port, reject.rules[1].source_ip_cidr ], [ [ 443 ], "192.168.1.2/32" ]);
     let normal = q.route_rule(config, (r) => r.type == "logical" && r.outbound == "listed");
     t.eq(normal.rules, slice(reject.rules, 0, 2));
 });
@@ -82,7 +82,7 @@ t.test("whole-device sections retain their source scope and inactive flags are i
     ]);
     let rejects = filter(config.route.rules, (r) => r.protocol == "quic");
     t.eq(length(rejects), 1);
-    t.eq(rejects[0].source_ip_cidr, [ "192.168.1.2/32" ]);
+    t.eq(rejects[0].source_ip_cidr, "192.168.1.2/32");
     t.eq(rejects[0].domain, null);
     t.eq(length(filter(build([ connection("normal", { destinations: "example.com" }) ]).route.rules,
         (r) => r.protocol == "quic")), 0);

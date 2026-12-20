@@ -67,7 +67,9 @@ export function addTrafficOptions(section: CBISection) {
     form.Flag,
     'auto_quic',
     _('Automatic QUIC fallback'),
-    _('Temporarily reject QUIC for domains with repeated unanswered UDP flows and working TCP'),
+    _(
+      'Temporarily reject QUIC for domains with repeated unanswered UDP flows and working TCP',
+    ),
   );
   o.depends('disable_quic', '0');
   o.default = '0';

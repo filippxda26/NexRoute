@@ -95,7 +95,9 @@ describe('the service check', () => {
       presentService(service({ core: { ...service().core, ...value } })).find(
         (item) => item.key === 'Core',
       );
-    expect(core({ installed: false, name: '', binary: '', version: '' })).toEqual({
+    expect(
+      core({ installed: false, name: '', binary: '', version: '' }),
+    ).toEqual({
       state: 'error',
       key: 'Core',
       value: 'sing-box is not installed',
@@ -156,8 +158,7 @@ describe('the service check', () => {
       [undefined, 'sing-box'],
     ] as const) {
       expect(
-        presentService(service({ core: { ...service().core, name } }))[1]
-          .value,
+        presentService(service({ core: { ...service().core, name } }))[1].value,
       ).toBe(`${expected} 1.14.4-r1 (base)`);
     }
   });

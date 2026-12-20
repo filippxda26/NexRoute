@@ -7,9 +7,7 @@ export interface DirectDnsStatus {
 // Fail closed if either helper is missing, incompatible, or cannot be checked.
 export function directDnsAvailable(data?: DirectDnsStatus): boolean {
   return (
-    data?.installed === true &&
-    data.relay === true &&
-    data.compatible === true
+    data?.installed === true && data.relay === true && data.compatible === true
   );
 }
 

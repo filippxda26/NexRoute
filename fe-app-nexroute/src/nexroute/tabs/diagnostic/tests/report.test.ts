@@ -133,7 +133,9 @@ describe('the diagnostic report', () => {
           service,
         },
         {
-          checks: checksText([{ ...checks[1], items: presentService(service) }]),
+          checks: checksText([
+            { ...checks[1], items: presentService(service) },
+          ]),
           log: '',
           nexroute_config: '',
           nftables: '',

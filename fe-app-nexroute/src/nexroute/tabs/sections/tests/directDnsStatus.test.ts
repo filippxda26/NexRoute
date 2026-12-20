@@ -10,9 +10,12 @@ describe('Native Direct DNS availability', () => {
     [{ installed: true, relay: false, compatible: true }, false],
     [{ installed: true, relay: true, compatible: false }, false],
     [{ installed: true, relay: true, compatible: true }, true],
-  ] as const)('allows editing only with compatible installed helpers: %s', (data, available) => {
-    expect(directDnsAvailable(data)).toBe(available);
-  });
+  ] as const)(
+    'allows editing only with compatible installed helpers: %s',
+    (data, available) => {
+      expect(directDnsAvailable(data)).toBe(available);
+    },
+  );
 
   it.each([
     [
@@ -32,9 +35,12 @@ describe('Native Direct DNS availability', () => {
       'IP matcher available; apply settings to activate.',
     ],
     [undefined, 'Could not check IP matcher availability.'],
-  ] as const)('puts availability before the explanation: %s', (data, status) => {
-    expect(directDnsDescription(description, data)).toBe(
-      `${status} ${description}`,
-    );
-  });
+  ] as const)(
+    'puts availability before the explanation: %s',
+    (data, status) => {
+      expect(directDnsDescription(description, data)).toBe(
+        `${status} ${description}`,
+      );
+    },
+  );
 });

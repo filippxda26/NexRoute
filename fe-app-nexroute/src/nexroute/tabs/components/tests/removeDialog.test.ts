@@ -79,9 +79,9 @@ describe('what a removal names', () => {
   });
 
   it('keeps the detected legacy package name', () => {
-    expect(
-      removedPackages(info({ sing_box_name: 'sing-box-forkop' })),
-    ).toEqual(['NexRoute 2.0.0', 'sing-box-forkop 1.14.4-r1 (base)']);
+    expect(removedPackages(info({ sing_box_name: 'sing-box-forkop' }))).toEqual(
+      ['NexRoute 2.0.0', 'sing-box-forkop 1.14.4-r1 (base)'],
+    );
   });
 
   it('leaves out a core that is not there and versions not known', () => {
