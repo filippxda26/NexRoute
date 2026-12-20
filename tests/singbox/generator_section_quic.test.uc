@@ -88,4 +88,16 @@ t.test("whole-device sections retain their source scope and inactive flags are i
         (r) => r.protocol == "quic")), 0);
 });
 
+t.test("obsolete automatic QUIC option is ignored and global disable still works", () => {
+    let sections = [ connection("normal", { destinations: "example.com" }) ];
+    let legacy = build(sections, { auto_quic: "1" });
+    t.eq(length(filter(legacy.route.rules, (r) => r.protocol == "quic")), 0);
+    t.ok(!q.find(legacy.route.rule_set ?? [], (r) => r.tag == "nexroute-auto-quic"));
+    let disabled = build(sections, { disable_quic: "1" });
+    let rejects = filter(disabled.route.rules, (r) => r.protocol == "quic");
+    t.eq(length(rejects), 1);
+    t.eq(rejects[0].action, "reject");
+    t.ok(q.has(rejects[0].inbound, "tproxy-in"));
+});
+
 t.done();

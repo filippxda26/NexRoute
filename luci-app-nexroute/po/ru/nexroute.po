@@ -3092,12 +3092,6 @@ msgstr "Группировка влияет только на отображен
 msgid "Repeated connection EOF via %s: %s errors"
 msgstr "Повторяющиеся ошибки соединения EOF через %s: %s"
 
-msgid "Automatic QUIC fallback"
-msgstr "Автоматическое отключение QUIC для проблемных доменов"
-
-msgid "Temporarily reject QUIC for domains with repeated unanswered UDP flows and working TCP"
-msgstr "Временно отклоняет QUIC для доменов с повторными UDP-соединениями без ответа и работающим TCP"
-
 msgid "Disable QUIC for this section"
 msgstr "Отключить QUIC для этой секции"
 

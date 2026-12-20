@@ -8,7 +8,6 @@ let singbox_constants = require("singbox.constants");
 let packages = require("core.packages");
 let connections = require("config.connections");
 let generator = require("singbox.generator");
-let auto_quic = require("service.auto_quic");
 
 const CONFIG_NAME = "nexroute";
 
@@ -101,8 +100,6 @@ function check(text) {
 // checks it regardless, since the core may have been replaced.
 function write_config(checked) {
     let values = settings();
-    if (auto_quic.enabled(values) && !auto_quic.prepare())
-        die("Failed to prepare the automatic QUIC rule set");
     let path = singbox_constants.config_path(values);
     if (path == "")
         die("The sing-box configuration file path is not set in Settings");

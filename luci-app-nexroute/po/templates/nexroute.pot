@@ -4228,12 +4228,6 @@ msgstr ""
 msgid "Repeated connection EOF via %s: %s errors"
 msgstr ""
 
-msgid "Automatic QUIC fallback"
-msgstr ""
-
-msgid "Temporarily reject QUIC for domains with repeated unanswered UDP flows and working TCP"
-msgstr ""
-
 msgid "Disable QUIC for this section"
 msgstr ""
 
