@@ -388,6 +388,15 @@ it('defaults to Google and keeps extended quality diagnostics opt-in', () => {
 });
 
 it('uses one Direct DNS switch and migrates the legacy IPMatch option', async () => {
+  harness.commands.direct_dns_ipmatch_status = () =>
+    Promise.resolve({
+      code: 0,
+      stdout: JSON.stringify({
+        installed: true,
+        relay: true,
+        compatible: true,
+      }),
+    });
   const { section, sid } = buildSection('direct');
   section.cfgsections = () => [sid];
   const option = section.children.find(
@@ -408,6 +417,7 @@ it('uses one Direct DNS switch and migrates the legacy IPMatch option', async ()
   harness.uci.set('nexroute', sid, 'direct_dns_native', '0');
   harness.uci.set('nexroute', sid, 'direct_dns_ipmatch', '1');
   await section.load();
+  expect(option.readonly).toBe(false);
   expect(option.cfgvalue(sid)).toBe('1');
   await option.parse(sid);
   expect(harness.uci.get('nexroute', sid, 'direct_dns_native')).toBe('1');
@@ -440,6 +450,36 @@ it('uses one Direct DNS switch and migrates the legacy IPMatch option', async ()
   harness.operations.length = 0;
   await option.parse(sid);
   expect(harness.operations).toEqual([]);
+});
+
+it.each([
+  ['missing IP matcher', { installed: false, relay: true, compatible: false }],
+  ['missing relay', { installed: true, relay: false, compatible: false }],
+  ['incompatible helpers', { installed: true, relay: true, compatible: false }],
+  ['failed status request', null],
+])('preserves Direct DNS preferences when %s', async (_label, status) => {
+  harness.commands.direct_dns_ipmatch_status = () =>
+    Promise.resolve(
+      status
+        ? { code: 0, stdout: JSON.stringify(status) }
+        : { code: 1, stderr: 'unavailable' },
+    );
+  const { section, sid } = buildSection('direct');
+  section.cfgsections = () => [sid];
+  const option = section.children.find(
+    (child) => child.option === 'direct_dns_native',
+  );
+  harness.uci.set('nexroute', sid, 'direct_dns_native', '0');
+  harness.uci.set('nexroute', sid, 'direct_dns_ipmatch', '1');
+  await section.load();
+  expect(option.readonly).toBe(true);
+  expect(option.cfgvalue(sid)).toBe('1');
+  harness.operations.length = 0;
+  await option.parse(sid);
+  expect(harness.operations).toEqual([]);
+  expect(harness.uci.get('nexroute', sid, 'direct_dns_native')).toBe('0');
+  expect(harness.uci.get('nexroute', sid, 'direct_ipmatch')).toBeNull();
+  expect(harness.uci.get('nexroute', sid, 'direct_dns_ipmatch')).toBe('1');
 });
 
 it('shows native Direct DNS only in the section editor and preserves old settings', async () => {
