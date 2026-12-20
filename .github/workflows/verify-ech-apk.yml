@@ -115,7 +115,7 @@ jobs:
         shell: bash
         run: |
           # Test-only version; no release is published by this workflow.
-          NEXROUTE_ALL_IN_ONE=1 NEXROUTE_ALL_IN_ONE_ARCH='aarch64_cortex-a53 x86_64' ./build.sh 2.1.8 "$PWD/test-release"
+          NEXROUTE_ALL_IN_ONE=1 NEXROUTE_ALL_IN_ONE_ARCH='aarch64_cortex-a53 x86_64' ./build.sh 1.0.0 "$PWD/test-release"
 
       # Use the release key only for trusted main builds, never pull requests.
       - name: Sign and verify test APKs
@@ -172,15 +172,15 @@ jobs:
       - name: Verify APK files and checksums
         shell: bash
         run: |
-          test -s test-release/nexroute_2.1.8_aarch64_cortex-a53.apk
-          test -s test-release/nexroute_2.1.8_x86_64.apk
+          test -s test-release/nexroute_1.0.0_aarch64_cortex-a53.apk
+          test -s test-release/nexroute_1.0.0_x86_64.apk
           test -z "$(find test-release -maxdepth 1 -name 'nexroute-direct-dns-ipmatch_*.apk' -print -quit)"
-          test -s test-release/nexroute_2.1.8_all.apk
-          test -s test-release/luci-app-nexroute_2.1.8_all.apk
-          test -s test-release/luci-i18n-nexroute-ru_2.1.8_all.apk
+          test -s test-release/nexroute_1.0.0_all.apk
+          test -s test-release/luci-app-nexroute_1.0.0_all.apk
+          test -s test-release/luci-i18n-nexroute-ru_1.0.0_all.apk
           (
             cd test-release
-            sha256sum nexroute_2.1.8_aarch64_cortex-a53.apk nexroute_2.1.8_x86_64.apk > APK-SHA256SUMS
+            sha256sum nexroute_1.0.0_aarch64_cortex-a53.apk nexroute_1.0.0_x86_64.apk > APK-SHA256SUMS
             if [[ -f nexroute-public.pem ]]; then
               sha256sum nexroute-public.pem >> APK-SHA256SUMS
             fi
@@ -200,10 +200,10 @@ jobs:
       - name: Upload test APKs
         uses: actions/upload-artifact@v4.6.2
         with:
-          name: nexroute-2.1.8-apk-openwrt-25.12.5${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && '-signed' || '-unsigned' }}
+          name: nexroute-1.0.0-apk-openwrt-25.12.5${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && '-signed' || '-unsigned' }}
           path: |
-            test-release/nexroute_2.1.8_aarch64_cortex-a53.apk
-            test-release/nexroute_2.1.8_x86_64.apk
+            test-release/nexroute_1.0.0_aarch64_cortex-a53.apk
+            test-release/nexroute_1.0.0_x86_64.apk
             test-release/APK-SHA256SUMS
             test-release/nexroute-public.pem
           retention-days: 7
