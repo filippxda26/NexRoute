@@ -84,6 +84,22 @@ function static_host_domain(value) {
     return ascii;
 }
 
+// HTTPS exclusions match exact DNS names, never a suffix or a URL.
+function ech_ignore_domains(settings) {
+    let domains = [];
+    for (let raw_line in split(as_string(option(settings, "dns_ech_ignore_domains", "")), "\n")) {
+        let line = trim(replace(raw_line, /#.*$/, ""));
+        if (line == "")
+            continue;
+        let domain = static_host_domain(line);
+        if (domain == null || !dns_domain_valid(domain))
+            return { unsupported: "invalid ECH exclusion domain '" + line + "'" };
+        if (index(domains, domain) < 0)
+            push(domains, domain);
+    }
+    return { domains };
+}
+
 function static_hosts(settings) {
     let domains = [];
     let predefined = {};
@@ -281,5 +297,6 @@ return {
     default_domain_resolver,
     parse_server_uri,
     static_hosts,
+    ech_ignore_domains,
     server_list
 };

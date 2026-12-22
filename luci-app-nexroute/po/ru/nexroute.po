@@ -3097,3 +3097,9 @@ msgstr "Отключить QUIC для этой секции"
 
 msgid "Reject only matching QUIC traffic. Connection keeps its normal route; Block lets other protocols continue to the next section."
 msgstr "Отклоняет только совпадающий QUIC-трафик. Connection сохраняет обычный маршрут, Block передаёт остальные протоколы следующим секциям."
+
+msgid "Ignore ECH for domains"
+msgstr "Игнорировать ECH для доменов"
+
+msgid "Reject HTTPS DNS records (type 65) for these exact domains, one per line. A and AAAA records are unchanged."
+msgstr "Отклонять DNS-записи HTTPS (тип 65) для указанных точных доменов, по одному на строку. Записи A и AAAA не изменяются."

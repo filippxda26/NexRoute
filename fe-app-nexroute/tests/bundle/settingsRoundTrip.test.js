@@ -337,6 +337,36 @@ function loadShippedConfig() {
   return section;
 }
 
+it('ECH domain exclusions validate exact names and survive disabling HTTPS', async () => {
+  const { section, sid } = buildSettings();
+  const flag = section.children.find(
+    (option) => option.option === 'dns_https_records_enabled',
+  );
+  const excluded = section.children.find(
+    (option) => option.option === 'dns_ech_ignore_domains',
+  );
+  expect(excluded.retain).toBe(true);
+  expect(excluded.validate(sid, 'STATIC.YANI.TV\nexample.org # comment')).toBe(
+    true,
+  );
+  for (const value of [
+    'https://example.org',
+    'example.org/path',
+    '*.example.org',
+    '192.0.2.1',
+    'one.example two.example',
+  ]) {
+    expect(excluded.validate(sid, value)).not.toBe(true);
+  }
+  harness.uci.set('nexroute', sid, 'dns_ech_ignore_domains', 'static.yani.tv');
+  flag.formvalue = () => '0';
+  expect(excluded.isActive(sid)).toBe(false);
+  await excluded.parse(sid);
+  expect(harness.uci.get('nexroute', sid, 'dns_ech_ignore_domains')).toBe(
+    'static.yani.tv',
+  );
+});
+
 it('the Settings page writes nothing when the shipped config is saved', async () => {
   const section = loadShippedConfig();
   await section.load();

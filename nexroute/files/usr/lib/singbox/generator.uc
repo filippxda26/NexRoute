@@ -249,6 +249,13 @@ function base_config(settings, service_address) {
     // HTTPS records can carry ECH parameters, but keep the existing behavior unless enabled.
     if (!bool_option(settings, "dns_https_records_enabled", false))
         push(dns_rules, { action: "reject", query_type: "HTTPS" });
+    else {
+        let ignored = runtime_dns.ech_ignore_domains(settings);
+        if (ignored.unsupported)
+            runtime_generate_unsupported(ignored.unsupported);
+        if (length(ignored.domains) > 0)
+            push(dns_rules, { action: "reject", query_type: "HTTPS", domain: ignored.domains });
+    }
     push(dns_rules, { action: "reject", domain_suffix: "use-application-dns.net" });
     push(dns_rules, {
         action: "route",

@@ -67,4 +67,14 @@ t.test("a record without a domain", () => {
     }, "must contain an address followed by at least one domain");
 });
 
+t.test("invalid ECH exclusion names are refused when enabled", () => {
+    for (let value in [ "https://example.org", "example.org/path", "*.example.org", "192.0.2.1", "one.example two.example" ]) {
+        v.refuses({
+            settings: { dns_server: [ "77.88.8.8" ], bootstrap_dns_server: [ "77.88.8.8" ],
+                dns_https_records_enabled: "1", dns_ech_ignore_domains: value },
+            section: [ { ".name": "direct", action: "bypass", destinations: "example.org" } ]
+        }, "invalid ECH exclusion domain");
+    }
+});
+
 t.done();

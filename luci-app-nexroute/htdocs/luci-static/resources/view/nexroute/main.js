@@ -30656,31 +30656,50 @@ var STATIC_HOSTS_PLACEHOLDER = [
   "10.0.0.5 printer.local printer",
   "2606:4700::1111 dns.example"
 ].join("\n");
-function configureStaticHostsTextarea(option2) {
+function analyzeEchIgnoreDomains(text) {
+  const annotations = [];
+  const errors = [];
+  let offset = 0;
+  for (const rawLine of text.split("\n")) {
+    const line = rawLine.split("#", 1)[0].trim();
+    if (line) {
+      const ascii = asciiHostname(line.toLowerCase());
+      if (/[\\%?]/.test(line) || !ascii || !validAsciiDomain(ascii)) {
+        const reason = _("Invalid domain");
+        const start = offset + rawLine.indexOf(line);
+        annotations.push({ start, end: start + line.length, message: reason });
+        errors.push(`${line}: ${reason}`);
+      }
+    }
+    offset += rawLine.length + 1;
+  }
+  return { valid: !errors.length, message: errors.join("\n"), annotations };
+}
+function configureDnsTextTextarea(option2, field) {
   option2.rows = 16;
   option2.wrap = "soft";
   option2.rmempty = true;
-  option2.placeholder = STATIC_HOSTS_PLACEHOLDER;
+  option2.placeholder = field.placeholder;
   option2.validate = function(_section_id, value) {
-    const analysis = analyzeStaticHosts(`${value || ""}`);
+    const analysis = field.analyze(`${value || ""}`);
     return analysis.valid ? true : analysis.message;
   };
 }
-function showStaticHostsModal(textareaNode) {
-  const data = { settings: { static_hosts_text: textareaNode.value || "" } };
+function showDnsTextModal(textareaNode, field) {
+  const data = { settings: { [field.name]: textareaNode.value || "" } };
   const map = new form.JSONMap(data);
   const itemSection = map.section(form.NamedSection, "settings");
   itemSection.anonymous = true;
   itemSection.addremove = false;
   const records = itemSection.option(
     form.TextValue,
-    "static_hosts_text",
-    _("Static DNS records")
+    field.name,
+    field.title
   );
-  configureStaticHostsTextarea(records);
-  configureTextareaOption(records, analyzeStaticHosts);
+  configureDnsTextTextarea(records, field);
+  configureTextareaOption(records, field.analyze);
   const save = () => map.parse().then(() => {
-    const value = `${map.data.get(map.config, "settings").static_hosts_text || ""}`.replace(/\r/g, "").trim();
+    const value = `${map.data.get(map.config, "settings")[field.name] || ""}`.replace(/\r/g, "").trim();
     textareaNode.value = value ? `${value}
 ` : "";
     textareaNode.dispatchEvent(new Event("change", { bubbles: true }));
@@ -30691,7 +30710,7 @@ function showStaticHostsModal(textareaNode) {
   return map.render().then((nodes) => {
     nodes.classList.add(SINGLE_FIELD_MODAL_CLASS);
     ui.showModal(
-      _("Static DNS records"),
+      field.title,
       [
         nodes,
         textE("div", { class: "button-row" }, [
@@ -30724,14 +30743,14 @@ function showStaticHostsModal(textareaNode) {
     }
   });
 }
-function createStaticHostsOption(section2) {
+function createDnsTextOption(section2, field) {
   const option2 = section2.option(
     form.TextValue,
-    "static_hosts_text",
-    _("Static DNS records"),
-    _("Fixed addresses for domains in the hosts format")
+    field.name,
+    field.title,
+    field.description
   );
-  configureStaticHostsTextarea(option2);
+  configureDnsTextTextarea(option2, field);
   const renderTextarea = option2.renderWidget;
   option2.renderWidget = function(section_id, option_index, cfgvalue) {
     const widget = renderTextarea.call(
@@ -30754,13 +30773,36 @@ function createStaticHostsOption(section2) {
           type: "button",
           click: (event) => {
             event.preventDefault();
-            showStaticHostsModal(textareaNode);
+            showDnsTextModal(textareaNode, field);
           }
         },
         _("Edit")
       )
     ]);
   };
+  return option2;
+}
+function createStaticHostsOption(section2) {
+  return createDnsTextOption(section2, {
+    name: "static_hosts_text",
+    title: _("Static DNS records"),
+    description: _("Fixed addresses for domains in the hosts format"),
+    placeholder: STATIC_HOSTS_PLACEHOLDER,
+    analyze: analyzeStaticHosts
+  });
+}
+function createEchIgnoreOption(section2) {
+  const option2 = createDnsTextOption(section2, {
+    name: "dns_ech_ignore_domains",
+    title: _("Ignore ECH for domains"),
+    description: _(
+      "Reject HTTPS DNS records (type 65) for these exact domains, one per line. A and AAAA records are unchanged."
+    ),
+    placeholder: "static.yani.tv\nexample.com",
+    analyze: analyzeEchIgnoreDomains
+  });
+  option2.depends("dns_https_records_enabled", "1");
+  option2.retain = true;
   return option2;
 }
 
@@ -30836,6 +30878,7 @@ function addDnsOptions(section2) {
   );
   o.default = "0";
   o.rmempty = false;
+  createEchIgnoreOption(section2);
   o = section2.option(
     form.Flag,
     "dns_detour_enabled",

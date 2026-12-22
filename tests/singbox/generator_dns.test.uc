@@ -128,6 +128,21 @@ t.test("HTTPS DNS records are rejected by default and can be enabled for ECH", (
         "unmatched client queries still reach the configured DNS server");
 });
 
+t.test("ECH exclusions reject only exact HTTPS questions and preserve address routing", () => {
+    let settings = { ...DNS, dns_https_records_enabled: "1",
+        dns_ech_ignore_domains: " STATIC.YANI.TV\r\n# comment\nstatic.yani.tv\nexample.org # note\n" };
+    let section = [ { ".name": "proxy", action: "connection", destinations: "full:static.yani.tv",
+        outbound_jsons: [ '{"type":"direct"}' ] } ];
+    let config = build({ settings, section });
+    t.eq(config.dns.rules[0], { action: "reject", query_type: "HTTPS", domain: [ "static.yani.tv", "example.org" ] });
+    let baseline = build({ settings: { ...settings, dns_ech_ignore_domains: "" }, section });
+    t.eq(slice(config.dns.rules, 1), baseline.dns.rules);
+    t.eq(config.route, baseline.route);
+    let off = build({ settings: { ...settings, dns_https_records_enabled: "0" }, section });
+    t.eq(off.dns.rules[0], { action: "reject", query_type: "HTTPS" });
+    t.eq(length(filter(off.dns.rules, (r) => r.action == "reject" && r.query_type == "HTTPS")), 1);
+});
+
 t.test("a DNS inbound refuses what is not hijacked", () => {
     let config = build({ settings: DNS, section: BYPASS });
     let hijack = q.route_rule_index(config, (r) => r.action == "hijack-dns");

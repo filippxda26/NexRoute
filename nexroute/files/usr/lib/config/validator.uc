@@ -393,6 +393,12 @@ function validate_dns_settings(settings, sections, context) {
             fail_validation("Invalid Bootstrap DNS server '" + value + "': " + parsed.unsupported);
     }
 
+    if (bool_option(settings, "dns_https_records_enabled", false)) {
+        let ignored = runtime_dns.ech_ignore_domains(settings);
+        if (ignored.unsupported)
+            fail_validation(ignored.unsupported);
+    }
+
     let static_hosts = runtime_dns.static_hosts(settings);
     if (static_hosts.unsupported)
         fail_validation("Static DNS records are invalid: " + static_hosts.unsupported);

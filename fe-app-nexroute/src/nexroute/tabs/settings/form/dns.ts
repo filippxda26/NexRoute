@@ -8,7 +8,7 @@ import {
   configureDownloadSectionOption,
   configureDownloadViaProxyFlag,
 } from '../sectionChoices';
-import { createStaticHostsOption } from '../staticHosts';
+import { createEchIgnoreOption, createStaticHostsOption } from '../staticHosts';
 import { validateRequiredSingBoxDuration } from '../../../../validators/validateSingBoxDuration';
 import { required } from '../../../cbi/required';
 import { wholeNumberField } from '../../../../validators/fields';
@@ -90,6 +90,8 @@ export function addDnsOptions(section: CBISection) {
   );
   o.default = '0';
   o.rmempty = false;
+
+  createEchIgnoreOption(section);
 
   o = section.option(
     form.Flag,
