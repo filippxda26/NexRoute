@@ -30656,11 +30656,11 @@ var STATIC_HOSTS_PLACEHOLDER = [
   "10.0.0.5 printer.local printer",
   "2606:4700::1111 dns.example"
 ].join("\n");
-function analyzeEchIgnoreDomains(text) {
+function analyzeEchIgnoreDomains(text8) {
   const annotations = [];
   const errors = [];
   let offset = 0;
-  for (const rawLine of text.split("\n")) {
+  for (const rawLine of text8.split("\n")) {
     const line = rawLine.split("#", 1)[0].trim();
     if (line) {
       const ascii = asciiHostname(line.toLowerCase());
@@ -30675,27 +30675,27 @@ function analyzeEchIgnoreDomains(text) {
   }
   return { valid: !errors.length, message: errors.join("\n"), annotations };
 }
-function configureDnsTextTextarea(option2, field) {
+function configureDnsTextTextarea(option2, field2) {
   option2.rows = 16;
   option2.wrap = "soft";
   option2.rmempty = true;
-  option2.placeholder = field.placeholder;
+  option2.placeholder = field2.placeholder;
   option2.validate = function(_section_id, value) {
-    const analysis = field.analyze(`${value || ""}`);
+    const analysis = field2.analyze(`${value || ""}`);
     return analysis.valid ? true : analysis.message;
   };
 }
-function showDnsTextModal(textareaNode, field) {
-  const data = { settings: { [field.name]: textareaNode.value || "" } };
+function showDnsTextModal(textareaNode, field2) {
+  const data = { settings: { [field2.name]: textareaNode.value || "" } };
   const map = new form.JSONMap(data);
   const itemSection = map.section(form.NamedSection, "settings");
   itemSection.anonymous = true;
   itemSection.addremove = false;
-  const records = itemSection.option(form.TextValue, field.name, field.title);
-  configureDnsTextTextarea(records, field);
-  configureTextareaOption(records, field.analyze);
+  const records = itemSection.option(form.TextValue, field2.name, field2.title);
+  configureDnsTextTextarea(records, field2);
+  configureTextareaOption(records, field2.analyze);
   const save = () => map.parse().then(() => {
-    const value = `${map.data.get(map.config, "settings")[field.name] || ""}`.replace(/\r/g, "").trim();
+    const value = `${map.data.get(map.config, "settings")[field2.name] || ""}`.replace(/\r/g, "").trim();
     textareaNode.value = value ? `${value}
 ` : "";
     textareaNode.dispatchEvent(new Event("change", { bubbles: true }));
@@ -30706,7 +30706,7 @@ function showDnsTextModal(textareaNode, field) {
   return map.render().then((nodes) => {
     nodes.classList.add(SINGLE_FIELD_MODAL_CLASS);
     ui.showModal(
-      field.title,
+      field2.title,
       [
         nodes,
         textE("div", { class: "button-row" }, [
@@ -30739,14 +30739,14 @@ function showDnsTextModal(textareaNode, field) {
     }
   });
 }
-function createDnsTextOption(section2, field) {
+function createDnsTextOption(section2, field2) {
   const option2 = section2.option(
     form.TextValue,
-    field.name,
-    field.title,
-    field.description
+    field2.name,
+    field2.title,
+    field2.description
   );
-  configureDnsTextTextarea(option2, field);
+  configureDnsTextTextarea(option2, field2);
   const renderTextarea = option2.renderWidget;
   option2.renderWidget = function(section_id, option_index, cfgvalue) {
     const widget = renderTextarea.call(
@@ -30769,7 +30769,7 @@ function createDnsTextOption(section2, field) {
           type: "button",
           click: (event) => {
             event.preventDefault();
-            showDnsTextModal(textareaNode, field);
+            showDnsTextModal(textareaNode, field2);
           }
         },
         _("Edit")
