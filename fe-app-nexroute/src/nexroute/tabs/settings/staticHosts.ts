@@ -70,11 +70,7 @@ function showDnsTextModal(
   itemSection.anonymous = true;
   itemSection.addremove = false;
 
-  const records = itemSection.option(
-    form.TextValue,
-    field.name,
-    field.title,
-  );
+  const records = itemSection.option(form.TextValue, field.name, field.title);
   configureDnsTextTextarea(records, field);
   configureTextareaOption(records, field.analyze);
 
