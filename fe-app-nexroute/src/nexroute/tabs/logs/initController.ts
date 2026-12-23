@@ -82,7 +82,8 @@ function renderNavigation() {
   element<HTMLButtonElement>('logs-clear').disabled = loading;
   element<HTMLButtonElement>('logs-older').disabled =
     loading || (pages[0]?.start ?? 0) <= 0;
-  element<HTMLButtonElement>('logs-latest').disabled = loading || !viewingHistory;
+  element<HTMLButtonElement>('logs-latest').disabled =
+    loading || !viewingHistory;
   element<HTMLButtonElement>('logs-download-all').disabled =
     loading || !logsLoaded;
   element('logs-scope').textContent = viewingHistory

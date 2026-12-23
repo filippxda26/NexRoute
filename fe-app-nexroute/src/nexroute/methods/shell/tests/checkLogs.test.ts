@@ -139,7 +139,6 @@ describe('NexRouteShellMethods.checkLogs', () => {
   });
 });
 
-
 describe('NexRouteShellMethods.checkLogPage', () => {
   beforeEach(() => {
     mocks.executeShellCommand.mockReset();

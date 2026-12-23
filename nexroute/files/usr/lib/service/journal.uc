@@ -11,21 +11,6 @@ const RETAIN_BYTES = 8 * 1024 * 1024;
 // Kept in one object so retention can be exercised with small files in tests.
 let limits = { max_bytes: MAX_BYTES, retain_bytes: RETAIN_BYTES };
 
-function read() {
-    // The CLI's explicit full export is bounded too, including a legacy oversized file.
-    let total = size();
-    if (total == 0)
-        return "";
-    let file = fs.open(paths.file, "r");
-    if (file == null)
-        return "";
-    let start = line_start(file, max(0, total - limits.max_bytes), total);
-    let value = start == null || start == total || !file.seek(start, 0)
-        ? "" : (file.read(total - start) ?? "");
-    file.close();
-    return value;
-}
-
 // Atomic replacement also ensures readers never see a partial log.
 function write_private(path, value) {
     if (!common.ensure_dir(common.parent_dir(path)))
@@ -95,6 +80,21 @@ function line_start(file, offset, total) {
         offset += length(data);
     }
     return total;
+}
+
+function read() {
+    // The CLI's explicit full export is bounded too, including a legacy oversized file.
+    let total = size();
+    if (total == 0)
+        return "";
+    let file = fs.open(paths.file, "r");
+    if (file == null)
+        return "";
+    let start = line_start(file, max(0, total - limits.max_bytes), total);
+    let value = start == null || start == total || !file.seek(start, 0)
+        ? "" : (file.read(total - start) ?? "");
+    file.close();
+    return value;
 }
 
 // A reverse page is normally line-aligned. For an unusually long record,
