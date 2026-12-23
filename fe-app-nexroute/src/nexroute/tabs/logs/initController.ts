@@ -2,17 +2,20 @@ import { onMount } from '../../../helpers/onMount';
 import { copyToClipboard } from '../../../helpers/copyToClipboard';
 import { downloadAsTxt } from '../../../helpers/downloadAsTxt';
 import { renderSearchIcon24 } from '../../../icons';
-import { NexRouteShellMethods } from '../../methods';
+import { NexRouteShellMethods, type LogPage } from '../../methods';
 import { isActiveLuciTab } from '../../helpers/isActiveLuciTab';
 import { store } from '../../services/store.service';
 import { filterLogText, groupConnectionErrors } from './filterLogs';
 
 const AUTO_REFRESH_INTERVAL_MS = 2000;
+const VIEW_BYTES = 512 * 1024;
 
 let controllerInitialized = false;
 let loading = false;
 let rawLogs = '';
 let logsLoaded = false;
+let pages: LogPage[] = [];
+let viewingHistory = false;
 
 // The theme lays an inactive tab out at zero height instead of hiding it, so the tab service
 // says which tab is shown.
@@ -67,7 +70,7 @@ function renderLogs(scrollToTop = false) {
     !visibleLogs,
   );
 
-  element<HTMLButtonElement>('logs-clear').disabled = !rawLogs || loading;
+  renderNavigation();
 
   if (scrollToTop) {
     output.scrollTop = 0;
@@ -75,60 +78,146 @@ function renderLogs(scrollToTop = false) {
   }
 }
 
+function renderNavigation() {
+  element<HTMLButtonElement>('logs-clear').disabled = loading;
+  element<HTMLButtonElement>('logs-older').disabled =
+    loading || (pages[0]?.start ?? 0) <= 0;
+  element<HTMLButtonElement>('logs-latest').disabled = loading || !viewingHistory;
+  element<HTMLButtonElement>('logs-download-all').disabled =
+    loading || !logsLoaded;
+  element('logs-scope').textContent = viewingHistory
+    ? _('Viewing history. Select Latest logs to resume auto refresh.')
+    : _(
+        'Search, copy and download use loaded lines. Scroll up for older logs.',
+      );
+}
+
 function setLoading(nextLoading: boolean) {
   loading = nextLoading;
   element('logs-output').setAttribute('aria-busy', String(nextLoading));
-  element<HTMLButtonElement>('logs-clear').disabled = nextLoading || !rawLogs;
+  renderNavigation();
 }
 
-async function refreshLogs() {
-  if (loading) {
+function renderPages() {
+  rawLogs = pages.map((page) => page.text).join('');
+  logsLoaded = true;
+  renderLogs();
+}
+
+async function fetchLatest(force = false) {
+  const last = pages[pages.length - 1];
+  const response = await NexRouteShellMethods.checkLogPage(
+    !force && last ? { cursor: last.cursor, generation: last.generation } : {},
+  );
+  if (!response.success) {
+    throw new Error(response.error);
+  }
+  if (response.data.kind === 'unchanged' && last && !force) {
     return;
   }
-
+  if (response.data.kind !== 'page') {
+    throw new Error(_('Failed to load logs'));
+  }
+  pages = [response.data];
+  viewingHistory = false;
+  renderPages();
   const output = element<HTMLPreElement>('logs-output');
-  const distanceFromEnd =
-    output.scrollHeight - output.scrollTop - output.clientHeight;
-  const followEnd = !logsLoaded || distanceFromEnd < 32;
-  const previousScrollTop = output.scrollTop;
   const previousScrollLeft = output.scrollLeft;
+  requestAnimationFrame(() => {
+    output.scrollTop = output.scrollHeight;
+    output.scrollLeft = previousScrollLeft;
+  });
+}
 
+async function refreshLogs(force = false) {
+  if (loading || (!force && viewingHistory)) {
+    return;
+  }
+  const output = element<HTMLPreElement>('logs-output');
+  if (
+    !force &&
+    logsLoaded &&
+    output.scrollHeight - output.scrollTop - output.clientHeight >= 32
+  ) {
+    return;
+  }
   setLoading(true);
-
   try {
-    const response = await NexRouteShellMethods.checkLogs();
-
-    if (!response.success) {
-      throw new Error(response.error);
-    }
-
-    const nextLogs = String(response.data ?? '')
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .join('\n');
-    if (logsLoaded && nextLogs === rawLogs) {
-      return;
-    }
-
-    logsLoaded = true;
-    rawLogs = nextLogs;
-    renderLogs();
-    requestAnimationFrame(() => {
-      output.scrollTop = followEnd ? output.scrollHeight : previousScrollTop;
-      output.scrollLeft = previousScrollLeft;
-    });
+    await fetchLatest(force);
   } catch (error) {
     console.error('[LOGS] Failed to load logs', error);
     if (!logsLoaded) {
-      element('logs-output').textContent = _('Failed to load logs');
+      output.textContent = _('Failed to load logs');
     }
   } finally {
     setLoading(false);
   }
 }
 
+async function loadOlder() {
+  const first = pages[0];
+  if (loading || !first || first.start === 0) {
+    return;
+  }
+  const output = element<HTMLPreElement>('logs-output');
+  const previousHeight = output.scrollHeight;
+  const previousTop = output.scrollTop;
+  const previousLeft = output.scrollLeft;
+  setLoading(true);
+  let failed = false;
+  try {
+    const response = await NexRouteShellMethods.checkLogPage({
+      before: first.start,
+      generation: first.generation,
+    });
+    if (!response.success) {
+      throw new Error(response.error);
+    }
+    const page = response.data;
+    if (page.kind === 'changed') {
+      // Offsets become invalid after rotation or clearing.
+      await fetchLatest(true);
+      return;
+    }
+    if (
+      page.kind !== 'page' ||
+      page.generation !== first.generation ||
+      page.end !== first.start ||
+      page.start >= first.start
+    ) {
+      throw new Error(_('Failed to load logs'));
+    }
+    pages.unshift(page);
+    viewingHistory = true;
+    // Keep a sliding window in the browser, even when scrolling through
+    // all ten MiB of retained history.
+    while (
+      pages.length > 1 &&
+      pages[pages.length - 1].end - pages[0].start > VIEW_BYTES
+    ) {
+      pages.pop();
+    }
+    renderPages();
+    requestAnimationFrame(() => {
+      output.scrollTop = Math.max(
+        0,
+        previousTop + output.scrollHeight - previousHeight,
+      );
+      output.scrollLeft = previousLeft;
+    });
+  } catch (error) {
+    failed = true;
+    console.error('[LOGS] Failed to load older logs', error);
+  } finally {
+    setLoading(false);
+    if (failed) {
+      element('logs-scope').textContent = _('Failed to load logs');
+    }
+  }
+}
+
 async function clearLogs() {
-  if (loading || !rawLogs) {
+  if (loading) {
     return;
   }
 
@@ -139,6 +228,8 @@ async function clearLogs() {
       throw new Error(response.error);
     }
     rawLogs = '';
+    pages = [];
+    viewingHistory = false;
     renderLogs(true);
   } catch (error) {
     console.error('[LOGS] Failed to clear logs', error);
@@ -163,6 +254,30 @@ function downloadVisibleLogs() {
   }
 }
 
+async function downloadAllLogs() {
+  if (loading) {
+    return;
+  }
+  setLoading(true);
+  let failed = false;
+  try {
+    const response = await NexRouteShellMethods.exportLogs();
+    if (!response.success) {
+      throw new Error(response.error);
+    }
+    const timestamp = new Date().toISOString().replace(/[:.]/g, '-');
+    downloadAsTxt(response.data, `nexroute-logs-${timestamp}`);
+  } catch (error) {
+    failed = true;
+    console.error('[LOGS] Failed to download logs', error);
+  } finally {
+    setLoading(false);
+    if (failed) {
+      element('logs-scope').textContent = _('Failed to load logs');
+    }
+  }
+}
+
 export async function initController(): Promise<void> {
   if (controllerInitialized) {
     return;
@@ -183,12 +298,21 @@ export async function initController(): Promise<void> {
   element('logs-search').addEventListener('input', () => renderLogs(true));
   autoRefresh.addEventListener('change', () => {
     if (autoRefresh.checked) {
-      void refreshLogs();
+      void refreshLogs(true);
     }
   });
   element('logs-clear').addEventListener('click', clearLogs);
   element('logs-copy').addEventListener('click', copyVisibleLogs);
   element('logs-download').addEventListener('click', downloadVisibleLogs);
+  element('logs-download-all').addEventListener('click', downloadAllLogs);
+  element('logs-older').addEventListener('click', loadOlder);
+  element('logs-latest').addEventListener('click', () => refreshLogs(true));
+  const output = element<HTMLPreElement>('logs-output');
+  output.addEventListener('scroll', () => {
+    if (output.scrollTop <= 24 && output.scrollHeight > output.clientHeight) {
+      void loadOlder();
+    }
+  });
 
   store.subscribe((next, prev) => {
     if (

@@ -190,10 +190,14 @@ function poll_log(force) {
 
     last_log_poll_ms = now;
     let tail = read_log_tail();
-    if (tail == null)
-        return false;
     let synced = journal.sync(tail);
-    if (!synced.success || !append_log_lines(synced.lines))
+    if (synced.rotated) {
+        // Byte offsets from before compaction refer to a different file.
+        log_generation = sprintf("%J", clock());
+        log_cursor++;
+    }
+    let appended = synced.success && append_log_lines(synced.lines);
+    if (!appended && !synced.rotated)
         return false;
 
     wake_log_waiters();
@@ -418,15 +422,14 @@ function object_methods() {
             },
             args: { ubus_rpc_session: "" }
         },
-        // The whole log the Logs tab shows, read again only once a line arrived past the caller's
-        // cursor: the tab asks every two seconds, and the read is what costs. Through a file, as a
-        // log longer than a pipe holds would be cut by logread's exit.
+        // Legacy full snapshot for explicit export and older clients, capped by retention.
+        // The interactive log viewer uses log_page below instead.
         log_text: {
             call: function(request) {
                 log_interest();
                 poll_log(false);
                 if (request.args.offset != null) {
-                    if (request.args.generation != log_generation)
+                    if (request.args.generation != log_generation || int(request.args.size) > journal.MAX_BYTES)
                         return { changed: true };
                     let page = journal.page(int(request.args.offset), int(request.args.size));
                     return page == null ? { changed: true } : { ...page, generation: log_generation };
@@ -435,12 +438,32 @@ function object_methods() {
                     (request.args.generation == null || request.args.generation == log_generation))
                     return { cursor: log_cursor, unchanged: true };
                 let size = journal.size();
+                if (size > journal.MAX_BYTES)
+                    return { changed: true };
                 if (size <= journal.CHUNK_BYTES)
                     return { cursor: log_cursor, text: journal.read(), generation: log_generation };
                 let page = journal.page(0, size);
                 return page == null ? { changed: true } : { ...page, cursor: log_cursor, generation: log_generation };
             },
             args: { cursor: 0, offset: 0, size: 0, generation: "", ubus_rpc_session: "" }
+        },
+        // Newest-first, bounded history. A before offset is valid only for the same
+        // generation; appending does not invalidate it, but compaction and clear do.
+        log_page: {
+            call: function(request) {
+                log_interest();
+                poll_log(false);
+                let before = request.args.before;
+                if (before != null && request.args.generation != log_generation)
+                    return { changed: true };
+                if (before == null && request.args.generation == log_generation &&
+                    request.args.cursor != null && int(request.args.cursor) == log_cursor)
+                    return { unchanged: true };
+                let page = journal.page_before(before == null ? null : int(before));
+                return page == null ? { changed: true } :
+                    { ...page, cursor: log_cursor, generation: log_generation };
+            },
+            args: { before: 0, cursor: 0, generation: "", ubus_rpc_session: "" }
         },
         // Only this service may clear its private journal; system logread remains intact.
         clear_logs: {

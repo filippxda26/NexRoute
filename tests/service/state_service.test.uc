@@ -168,6 +168,39 @@ t.test("the Logs tab reads the same private file and clearing persists across a 
     stub.restore();
 });
 
+t.test("history pages are invalidated after clear and latest polling can be unchanged", () => {
+    let service = fresh_service();
+    let tail = "nexroute: first\n";
+    stub.commands([ [ "logread -l", () => ({ stdout: tail }) ] ]);
+    let methods = service.object_methods();
+    let latest = methods.log_page.call({ args: {} });
+    t.eq(b64dec(latest.chunk), tail);
+    t.eq(latest.start, 0);
+    t.eq(methods.log_page.call({ args: { cursor: latest.cursor, generation: latest.generation } }), { unchanged: true });
+    t.eq(methods.clear_logs.call({ args: {} }), { success: true });
+    t.eq(methods.log_page.call({ args: { before: latest.start, generation: latest.generation } }), { changed: true });
+    let empty = methods.log_page.call({ args: {} });
+    t.eq(empty.chunk, "");
+    t.eq(empty.start, 0);
+    stub.restore();
+});
+
+t.test("retention changes invalidate byte offsets even when the viewer is open", () => {
+    journal.limits.max_bytes = 40;
+    journal.limits.retain_bytes = 24;
+    started((service) => {
+        let first = ubus.__invoke("nexroute", "log_page", {}).replied;
+        for (let i = 0; i < 4; i++)
+            fire_interval(service.LOG_POLL_MS);
+        let latest = ubus.__invoke("nexroute", "log_page", {}).replied;
+        t.ok(first.generation != latest.generation);
+        t.eq(ubus.__invoke("nexroute", "log_page", { before: first.start, generation: first.generation }).replied, { changed: true });
+        t.ok(journal.size() <= 40);
+    });
+    journal.limits.max_bytes = journal.MAX_BYTES;
+    journal.limits.retain_bytes = 8 * 1024 * 1024;
+});
+
 t.test("the new lines of a tail are the ones after the last line already held", () => {
     let cases = [
         [ [ "a", "b" ], [ "a", "b", "c" ], [ "c" ], "only the lines after the held ones" ],

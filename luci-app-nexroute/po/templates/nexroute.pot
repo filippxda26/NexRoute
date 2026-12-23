@@ -4241,3 +4241,21 @@ msgstr ""
 #: fe-app-nexroute/src/nexroute/tabs/settings/staticHosts.ts
 msgid "Reject HTTPS DNS records (type 65) for these exact domains, one per line. A and AAAA records are unchanged."
 msgstr ""
+
+msgid "Download full journal"
+msgstr ""
+
+msgid "Load older logs"
+msgstr ""
+
+msgid "Latest logs"
+msgstr ""
+
+msgid "Search, copy and download use loaded lines. Scroll up for older logs."
+msgstr ""
+
+msgid "Viewing history. Select Latest logs to resume auto refresh."
+msgstr ""
+
+msgid "Grouping affects the display only; copied and downloaded lines remain ungrouped."
+msgstr ""

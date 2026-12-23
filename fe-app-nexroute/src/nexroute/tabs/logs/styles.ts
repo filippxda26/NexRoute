@@ -105,7 +105,16 @@ fill the column. */
 }
 
 .fkp_logs-page__actions {
+    flex-wrap: wrap;
     gap: 0.4em;
+}
+
+.fkp_logs-page__history {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5em;
+    margin-bottom: 0.75em;
 }
 
 .fkp_logs-page__output {

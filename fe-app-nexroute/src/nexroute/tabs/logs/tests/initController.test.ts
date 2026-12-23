@@ -1,10 +1,33 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const mocks = vi.hoisted(() => ({ checkLogs: vi.fn(), clearLogs: vi.fn() }));
+const mocks = vi.hoisted(() => ({
+  checkLogPage: vi.fn(),
+  checkLogs: vi.fn(),
+  exportLogs: vi.fn(),
+  clearLogs: vi.fn(),
+}));
+
+function logPage(text: string, start = 0, generation = 'g1') {
+  const end = start + new TextEncoder().encode(text).length;
+  return {
+    success: true,
+    data: {
+      kind: 'page',
+      text,
+      start,
+      end,
+      size: end,
+      cursor: end,
+      generation,
+    },
+  };
+}
 
 vi.mock('../../../methods', () => ({
   NexRouteShellMethods: {
     checkLogs: mocks.checkLogs,
+    exportLogs: mocks.exportLogs,
+    checkLogPage: mocks.checkLogPage,
     clearLogs: mocks.clearLogs,
   },
 }));
@@ -42,6 +65,8 @@ function page() {
 beforeEach(() => {
   vi.resetModules();
   mocks.checkLogs.mockReset();
+  mocks.exportLogs.mockReset();
+  mocks.checkLogPage.mockReset();
   mocks.clearLogs.mockReset();
 });
 
@@ -60,7 +85,7 @@ async function switchTo(tab: string) {
 describe('the Logs tab', () => {
   it('says there are no logs once an empty log arrives', async () => {
     const node = page();
-    mocks.checkLogs.mockResolvedValue({ success: true, data: '' });
+    mocks.checkLogPage.mockResolvedValue(logPage(''));
     const initController = await openedOn('logs');
 
     await initController();
@@ -71,7 +96,7 @@ describe('the Logs tab', () => {
 
   it('says the read failed when it did', async () => {
     const node = page();
-    mocks.checkLogs.mockResolvedValue({ success: false, error: 'refused' });
+    mocks.checkLogPage.mockResolvedValue({ success: false, error: 'refused' });
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const initController = await openedOn('logs');
 
@@ -83,7 +108,7 @@ describe('the Logs tab', () => {
 
   it('names the buttons for what a search found', async () => {
     const node = page();
-    mocks.checkLogs.mockResolvedValue({ success: true, data: 'one\ntwo' });
+    mocks.checkLogPage.mockResolvedValue(logPage('one\ntwo'));
     node('logs-search').value = 'two';
     const initController = await openedOn('logs');
 
@@ -97,7 +122,7 @@ describe('the Logs tab', () => {
 
   it('keeps the plain labels without a search', async () => {
     const node = page();
-    mocks.checkLogs.mockResolvedValue({ success: true, data: 'one\ntwo' });
+    mocks.checkLogPage.mockResolvedValue(logPage('one\ntwo'));
     const initController = await openedOn('logs');
 
     await initController();
@@ -110,9 +135,9 @@ describe('the Logs tab', () => {
   it('clears the router file and shows only new server log lines', async () => {
     vi.useFakeTimers();
     const node = page();
-    mocks.checkLogs.mockResolvedValue({ success: true, data: 'one\ntwo' });
+    mocks.checkLogPage.mockResolvedValue(logPage('one\ntwo'));
     mocks.clearLogs.mockImplementation(async () => {
-      mocks.checkLogs.mockResolvedValue({ success: true, data: '' });
+      mocks.checkLogPage.mockResolvedValue(logPage(''));
       return { success: true, data: null };
     });
     const initController = await openedOn('logs');
@@ -128,25 +153,86 @@ describe('the Logs tab', () => {
     await vi.advanceTimersByTimeAsync(2000);
     expect(node('logs-output').textContent).toBe('No logs available');
 
-    mocks.checkLogs.mockResolvedValue({ success: true, data: 'three' });
+    mocks.checkLogPage.mockResolvedValue(logPage('three'));
     await vi.advanceTimersByTimeAsync(2000);
     expect(node('logs-output').textContent).toBe('three');
     vi.useRealTimers();
   });
 
+  it('starts at the newest page and loads older lines only on demand', async () => {
+    vi.useFakeTimers();
+    const node = page();
+    mocks.checkLogPage
+      .mockResolvedValueOnce(logPage('new\n', 4))
+      .mockResolvedValueOnce(logPage('old\n'));
+    const initController = await openedOn('logs');
+
+    await initController();
+    await Promise.resolve();
+    expect(node('logs-output').textContent).toBe('new');
+    expect(mocks.checkLogPage).toHaveBeenCalledTimes(1);
+    expect(mocks.checkLogs).not.toHaveBeenCalled();
+    expect(mocks.exportLogs).not.toHaveBeenCalled();
+    await (node('logs-older').click as () => Promise<void>)();
+    expect(mocks.checkLogPage).toHaveBeenLastCalledWith({
+      before: 4,
+      generation: 'g1',
+    });
+    expect(node('logs-output').textContent).toBe('old\nnew');
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(mocks.checkLogPage).toHaveBeenCalledTimes(2);
+    vi.useRealTimers();
+  });
+
+  it('bounds the displayed window while loading older pages', async () => {
+    vi.useFakeTimers();
+    const node = page();
+    const chunk = 'x'.repeat(32767) + '\n';
+    mocks.checkLogPage.mockResolvedValueOnce(logPage(chunk, 20 * 32768));
+    for (let i = 19; i >= 0; i--) {
+      mocks.checkLogPage.mockResolvedValueOnce(logPage(chunk, i * 32768));
+    }
+    const initController = await openedOn('logs');
+    await initController();
+    await Promise.resolve();
+    for (let i = 0; i < 20; i++) {
+      await (node('logs-older').click as () => Promise<void>)();
+    }
+    expect(String(node('logs-output').textContent).length).toBeLessThanOrEqual(
+      512 * 1024,
+    );
+    expect(node('logs-older').disabled).toBe(true);
+    expect(mocks.checkLogPage).toHaveBeenCalledTimes(21);
+    vi.useRealTimers();
+  });
+
+  it('recovers a stale history offset by returning to the newest page', async () => {
+    const node = page();
+    mocks.checkLogPage
+      .mockResolvedValueOnce(logPage('new\n', 4))
+      .mockResolvedValueOnce({ success: true, data: { kind: 'changed' } })
+      .mockResolvedValueOnce(logPage('rotated', 0, 'g2'));
+    const initController = await openedOn('logs');
+    await initController();
+    await Promise.resolve();
+    await (node('logs-older').click as () => Promise<void>)();
+    expect(node('logs-output').textContent).toBe('rotated');
+    expect(mocks.checkLogPage).toHaveBeenLastCalledWith({});
+  });
+
   it('reads nothing while another tab is shown, and reads once it is', async () => {
     vi.useFakeTimers();
     page();
-    mocks.checkLogs.mockResolvedValue({ success: true, data: 'line' });
+    mocks.checkLogPage.mockResolvedValue(logPage('line'));
     const initController = await openedOn('section');
 
     await initController();
     await vi.advanceTimersByTimeAsync(6000);
-    expect(mocks.checkLogs).not.toHaveBeenCalled();
+    expect(mocks.checkLogPage).not.toHaveBeenCalled();
 
     await switchTo('logs');
     await vi.advanceTimersByTimeAsync(0);
-    expect(mocks.checkLogs).toHaveBeenCalledTimes(1);
+    expect(mocks.checkLogPage).toHaveBeenCalledTimes(1);
     vi.useRealTimers();
   });
 });

@@ -3103,3 +3103,21 @@ msgstr "Игнорировать ECH для доменов"
 
 msgid "Reject HTTPS DNS records (type 65) for these exact domains, one per line. A and AAAA records are unchanged."
 msgstr "Отклонять DNS-записи HTTPS (тип 65) для указанных точных доменов, по одному на строку. Записи A и AAAA не изменяются."
+
+msgid "Download full journal"
+msgstr "Скачать весь журнал"
+
+msgid "Load older logs"
+msgstr "Загрузить предыдущие записи"
+
+msgid "Latest logs"
+msgstr "Последние записи"
+
+msgid "Search, copy and download use loaded lines. Scroll up for older logs."
+msgstr "Поиск, копирование и скачивание работают с загруженными записями. Прокрути вверх для просмотра истории."
+
+msgid "Viewing history. Select Latest logs to resume auto refresh."
+msgstr "Просмотр истории. Нажми «Последние записи», чтобы возобновить автообновление."
+
+msgid "Grouping affects the display only; copied and downloaded lines remain ungrouped."
+msgstr "Группировка влияет только на отображение; при копировании и скачивании строки не группируются."

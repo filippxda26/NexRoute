@@ -31,7 +31,13 @@ type LogTextReply = {
 
 async function readLogPages(first: LogTextReply): Promise<string | null> {
   const { size, generation } = first;
-  if (typeof size !== 'number' || !generation) {
+  if (
+    typeof size !== 'number' ||
+    !Number.isSafeInteger(size) ||
+    size < 0 ||
+    size > 10 * 1024 * 1024 ||
+    !generation
+  ) {
     return null;
   }
   const decoder = new TextDecoder();
@@ -118,6 +124,83 @@ async function readLogs(): Promise<NexRoute.MethodResponse<string>> {
   return response.code
     ? { success: false, error: response.stderr || response.stdout || '' }
     : { success: true, data: response.stdout };
+}
+
+export type LogPage = {
+  kind: 'page';
+  generation: string;
+  cursor: number;
+  start: number;
+  end: number;
+  size: number;
+  text: string;
+};
+
+export type LogPageResult =
+  | LogPage
+  | { kind: 'unchanged' }
+  | { kind: 'changed' };
+
+async function checkLogPage(
+  params: { before?: number; cursor?: number; generation?: string } = {},
+): Promise<NexRoute.MethodResponse<LogPageResult>> {
+  const result = await callUbus<
+    LogTextReply & { start?: number; end?: number }
+  >({
+    object: 'nexroute',
+    method: 'log_page',
+    params,
+    timeoutMs: LOG_TEXT_UBUS_TIMEOUT_MS,
+  });
+  const reply = result.success ? result.data : null;
+  if (reply?.changed) {
+    return { success: true, data: { kind: 'changed' } };
+  }
+  if (reply?.unchanged) {
+    return { success: true, data: { kind: 'unchanged' } };
+  }
+  if (reply) {
+    const { start, end, size, generation, cursor, chunk } = reply;
+    if (
+      typeof start === 'number' &&
+      typeof end === 'number' &&
+      typeof size === 'number' &&
+      typeof cursor === 'number' &&
+      typeof generation === 'string' &&
+      generation &&
+      typeof chunk === 'string' &&
+      [start, end, size, cursor].every(Number.isSafeInteger) &&
+      start >= 0 &&
+      cursor >= 0 &&
+      end >= start &&
+      end <= size &&
+      end - start <= 32 * 1024 &&
+      chunk.length <= Math.ceil((32 * 1024) / 3) * 4 &&
+      (params.before === undefined ||
+        (end === params.before && generation === params.generation))
+    ) {
+      try {
+        const bytes = Uint8Array.from(atob(chunk), (c) => c.charCodeAt(0));
+        if (bytes.length === end - start) {
+          return {
+            success: true,
+            data: {
+              kind: 'page',
+              generation,
+              cursor,
+              start,
+              end,
+              size,
+              text: new TextDecoder().decode(bytes),
+            },
+          };
+        }
+      } catch {
+        // Malformed data must not trigger an unbounded fallback.
+      }
+    }
+  }
+  return { success: false, error: _('Failed to load logs') };
 }
 
 function checkLogs() {
@@ -225,6 +308,15 @@ export const NexRouteShellMethods = {
   disable: async () =>
     callBaseMethod<unknown>(NexRoute.AvailableMethods.DISABLE),
   checkLogs,
+  checkLogPage,
+  exportLogs: async (): Promise<NexRoute.MethodResponse<string>> => {
+    // A deliberate full export should not leave a second large UI cache.
+    try {
+      return await checkLogs();
+    } finally {
+      servedLog = null;
+    }
+  },
   clearLogs: async (): Promise<NexRoute.MethodResponse<null>> => {
     // Do not allow a stale in-flight read to restore the cached log.
     if (checkLogsRequest) {

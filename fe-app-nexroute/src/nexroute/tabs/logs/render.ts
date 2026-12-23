@@ -41,7 +41,7 @@ export function render() {
           {
             class: 'fkp_logs-page__checkbox',
             title: _(
-              'Grouping affects the display only; copied and downloaded logs remain complete.',
+              'Grouping affects the display only; copied and downloaded lines remain ungrouped.',
             ),
           },
           [
@@ -69,7 +69,19 @@ export function render() {
         ),
         renderActionButton('logs-copy', _('Copy')),
         renderActionButton('logs-download', _('Download')),
+        renderActionButton('logs-download-all', _('Download full journal')),
       ]),
+    ]),
+    E('div', { class: 'fkp_logs-page__history' }, [
+      renderActionButton('logs-older', _('Load older logs')),
+      renderActionButton('logs-latest', _('Latest logs')),
+      E(
+        'span',
+        { id: 'logs-scope', role: 'status' },
+        _(
+          'Search, copy and download use loaded lines. Scroll up for older logs.',
+        ),
+      ),
     ]),
     E(
       'pre',

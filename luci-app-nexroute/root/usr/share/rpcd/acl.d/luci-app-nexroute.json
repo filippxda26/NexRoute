@@ -15,6 +15,7 @@
           "system_info",
           "logs",
           "log_text",
+          "log_page",
           "usage",
           "refresh"
         ],

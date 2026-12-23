@@ -138,3 +138,72 @@ describe('NexRouteShellMethods.checkLogs', () => {
     });
   });
 });
+
+
+describe('NexRouteShellMethods.checkLogPage', () => {
+  beforeEach(() => {
+    mocks.executeShellCommand.mockReset();
+    mocks.callUbus.mockReset();
+    vi.resetModules();
+  });
+
+  it('requests exactly one reverse page and decodes UTF-8 bytes', async () => {
+    const shell = (await import('..')).NexRouteShellMethods;
+    mocks.callUbus.mockResolvedValue({
+      success: true,
+      data: {
+        cursor: 9,
+        generation: 'g',
+        start: 5,
+        end: 9,
+        size: 12,
+        chunk: '0YLQtdGB0YI=',
+      },
+    });
+    // The UTF-8 text is eight bytes; incorrect offsets must not be accepted.
+    await expect(
+      shell.checkLogPage({ before: 9, generation: 'g' }),
+    ).resolves.toEqual({
+      success: false,
+      error: 'Failed to load logs',
+    });
+    mocks.callUbus.mockResolvedValue({
+      success: true,
+      data: {
+        cursor: 9,
+        generation: 'g',
+        start: 1,
+        end: 9,
+        size: 12,
+        chunk: '0YLQtdGB0YI=',
+      },
+    });
+    await expect(
+      shell.checkLogPage({ before: 9, generation: 'g' }),
+    ).resolves.toEqual({
+      success: true,
+      data: {
+        kind: 'page',
+        cursor: 9,
+        generation: 'g',
+        start: 1,
+        end: 9,
+        size: 12,
+        text: 'тест',
+      },
+    });
+    expect(mocks.callUbus).toHaveBeenCalledTimes(2);
+    expect(mocks.callUbus.mock.calls[0][0].method).toBe('log_page');
+    expect(mocks.executeShellCommand).not.toHaveBeenCalled();
+  });
+
+  it('does not fall back to reading the whole journal on a missing RPC', async () => {
+    const shell = (await import('..')).NexRouteShellMethods;
+    mocks.callUbus.mockResolvedValue(UNAVAILABLE);
+    await expect(shell.checkLogPage()).resolves.toEqual({
+      success: false,
+      error: 'Failed to load logs',
+    });
+    expect(mocks.executeShellCommand).not.toHaveBeenCalled();
+  });
+});
