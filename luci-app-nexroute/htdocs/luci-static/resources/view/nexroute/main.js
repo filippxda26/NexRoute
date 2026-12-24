@@ -1748,7 +1748,7 @@ var checkLogsRequest = null;
 var servedLog = null;
 async function readLogPages(first) {
   const { size, generation } = first;
-  if (typeof size !== "number" || !generation) {
+  if (typeof size !== "number" || !Number.isSafeInteger(size) || size < 0 || size > 10 * 1024 * 1024 || !generation) {
     return null;
   }
   const decoder = new TextDecoder();
@@ -1817,6 +1817,45 @@ async function readLogs() {
     timeout: 15e3
   });
   return response.code ? { success: false, error: response.stderr || response.stdout || "" } : { success: true, data: response.stdout };
+}
+async function checkLogPage(params = {}) {
+  const result = await callUbus({
+    object: "nexroute",
+    method: "log_page",
+    params,
+    timeoutMs: LOG_TEXT_UBUS_TIMEOUT_MS
+  });
+  const reply = result.success ? result.data : null;
+  if (reply?.changed) {
+    return { success: true, data: { kind: "changed" } };
+  }
+  if (reply?.unchanged) {
+    return { success: true, data: { kind: "unchanged" } };
+  }
+  if (reply) {
+    const { start, end, size, generation, cursor: cursor2, chunk } = reply;
+    if (typeof start === "number" && typeof end === "number" && typeof size === "number" && typeof cursor2 === "number" && typeof generation === "string" && generation && typeof chunk === "string" && [start, end, size, cursor2].every(Number.isSafeInteger) && start >= 0 && cursor2 >= 0 && end >= start && end <= size && end - start <= 32 * 1024 && chunk.length <= Math.ceil(32 * 1024 / 3) * 4 && (params.before === void 0 || end === params.before && generation === params.generation)) {
+      try {
+        const bytes = Uint8Array.from(atob(chunk), (c) => c.charCodeAt(0));
+        if (bytes.length === end - start) {
+          return {
+            success: true,
+            data: {
+              kind: "page",
+              generation,
+              cursor: cursor2,
+              start,
+              end,
+              size,
+              text: new TextDecoder().decode(bytes)
+            }
+          };
+        }
+      } catch {
+      }
+    }
+  }
+  return { success: false, error: _("Failed to load logs") };
 }
 function checkLogs() {
   if (!checkLogsRequest) {
@@ -1894,6 +1933,14 @@ var NexRouteShellMethods = {
   enable: async () => callBaseMethod(NexRoute.AvailableMethods.ENABLE),
   disable: async () => callBaseMethod(NexRoute.AvailableMethods.DISABLE),
   checkLogs,
+  checkLogPage,
+  exportLogs: async () => {
+    try {
+      return await checkLogs();
+    } finally {
+      servedLog = null;
+    }
+  },
   clearLogs: async () => {
     if (checkLogsRequest) {
       await checkLogsRequest;
@@ -17678,7 +17725,7 @@ function render5() {
           {
             class: "fkp_logs-page__checkbox",
             title: _(
-              "Grouping affects the display only; copied and downloaded logs remain complete."
+              "Grouping affects the display only; copied and downloaded lines remain ungrouped."
             )
           },
           [
@@ -17705,8 +17752,20 @@ function render5() {
           _("Clear logs")
         ),
         renderActionButton("logs-copy", _("Copy")),
-        renderActionButton("logs-download", _("Download"))
+        renderActionButton("logs-download", _("Download")),
+        renderActionButton("logs-download-all", _("Download full journal"))
       ])
+    ]),
+    textE("div", { class: "fkp_logs-page__history" }, [
+      renderActionButton("logs-older", _("Load older logs")),
+      renderActionButton("logs-latest", _("Latest logs")),
+      textE(
+        "span",
+        { id: "logs-scope", role: "status" },
+        _(
+          "Search, copy and download use loaded lines. Scroll up for older logs."
+        )
+      )
     ]),
     textE(
       "pre",
@@ -17789,10 +17848,13 @@ function groupConnectionErrors(text8) {
 
 // src/nexroute/tabs/logs/initController.ts
 var AUTO_REFRESH_INTERVAL_MS = 2e3;
+var VIEW_BYTES = 512 * 1024;
 var controllerInitialized2 = false;
 var loading2 = false;
 var rawLogs = "";
 var logsLoaded = false;
+var pages = [];
+var viewingHistory = false;
 function logsTabShown() {
   return !document.hidden && (store.get().tabService.current === "logs" || isActiveLuciTab("logs"));
 }
@@ -17829,54 +17891,127 @@ function renderLogs(scrollToTop = false) {
     searching ? _("Download matching") : _("Download"),
     !visibleLogs
   );
-  element2("logs-clear").disabled = !rawLogs || loading2;
+  renderNavigation();
   if (scrollToTop) {
     output.scrollTop = 0;
     output.scrollLeft = 0;
   }
 }
+function renderNavigation() {
+  element2("logs-clear").disabled = loading2;
+  element2("logs-older").disabled = loading2 || (pages[0]?.start ?? 0) <= 0;
+  element2("logs-latest").disabled = loading2 || !viewingHistory;
+  element2("logs-download-all").disabled = loading2 || !logsLoaded;
+  element2("logs-scope").textContent = viewingHistory ? _("Viewing history. Select Latest logs to resume auto refresh.") : _(
+    "Search, copy and download use loaded lines. Scroll up for older logs."
+  );
+}
 function setLoading(nextLoading) {
   loading2 = nextLoading;
   element2("logs-output").setAttribute("aria-busy", String(nextLoading));
-  element2("logs-clear").disabled = nextLoading || !rawLogs;
+  renderNavigation();
 }
-async function refreshLogs() {
-  if (loading2) {
+function renderPages() {
+  rawLogs = pages.map((page) => page.text).join("");
+  logsLoaded = true;
+  renderLogs();
+}
+async function fetchLatest(force = false) {
+  const last = pages[pages.length - 1];
+  const response = await NexRouteShellMethods.checkLogPage(
+    !force && last ? { cursor: last.cursor, generation: last.generation } : {}
+  );
+  if (!response.success) {
+    throw new Error(response.error);
+  }
+  if (response.data.kind === "unchanged" && last && !force) {
+    return;
+  }
+  if (response.data.kind !== "page") {
+    throw new Error(_("Failed to load logs"));
+  }
+  pages = [response.data];
+  viewingHistory = false;
+  renderPages();
+  const output = element2("logs-output");
+  const previousScrollLeft = output.scrollLeft;
+  requestAnimationFrame(() => {
+    output.scrollTop = output.scrollHeight;
+    output.scrollLeft = previousScrollLeft;
+  });
+}
+async function refreshLogs(force = false) {
+  if (loading2 || !force && viewingHistory) {
     return;
   }
   const output = element2("logs-output");
-  const distanceFromEnd = output.scrollHeight - output.scrollTop - output.clientHeight;
-  const followEnd = !logsLoaded || distanceFromEnd < 32;
-  const previousScrollTop = output.scrollTop;
-  const previousScrollLeft = output.scrollLeft;
+  if (!force && logsLoaded && output.scrollHeight - output.scrollTop - output.clientHeight >= 32) {
+    return;
+  }
   setLoading(true);
   try {
-    const response = await NexRouteShellMethods.checkLogs();
-    if (!response.success) {
-      throw new Error(response.error);
-    }
-    const nextLogs = String(response.data ?? "").split(/\r?\n/).filter(Boolean).join("\n");
-    if (logsLoaded && nextLogs === rawLogs) {
-      return;
-    }
-    logsLoaded = true;
-    rawLogs = nextLogs;
-    renderLogs();
-    requestAnimationFrame(() => {
-      output.scrollTop = followEnd ? output.scrollHeight : previousScrollTop;
-      output.scrollLeft = previousScrollLeft;
-    });
+    await fetchLatest(force);
   } catch (error) {
     console.error("[LOGS] Failed to load logs", error);
     if (!logsLoaded) {
-      element2("logs-output").textContent = _("Failed to load logs");
+      output.textContent = _("Failed to load logs");
     }
   } finally {
     setLoading(false);
   }
 }
+async function loadOlder() {
+  const first = pages[0];
+  if (loading2 || !first || first.start === 0) {
+    return;
+  }
+  const output = element2("logs-output");
+  const previousHeight = output.scrollHeight;
+  const previousTop = output.scrollTop;
+  const previousLeft = output.scrollLeft;
+  setLoading(true);
+  let failed2 = false;
+  try {
+    const response = await NexRouteShellMethods.checkLogPage({
+      before: first.start,
+      generation: first.generation
+    });
+    if (!response.success) {
+      throw new Error(response.error);
+    }
+    const page = response.data;
+    if (page.kind === "changed") {
+      await fetchLatest(true);
+      return;
+    }
+    if (page.kind !== "page" || page.generation !== first.generation || page.end !== first.start || page.start >= first.start) {
+      throw new Error(_("Failed to load logs"));
+    }
+    pages.unshift(page);
+    viewingHistory = true;
+    while (pages.length > 1 && pages[pages.length - 1].end - pages[0].start > VIEW_BYTES) {
+      pages.pop();
+    }
+    renderPages();
+    requestAnimationFrame(() => {
+      output.scrollTop = Math.max(
+        0,
+        previousTop + output.scrollHeight - previousHeight
+      );
+      output.scrollLeft = previousLeft;
+    });
+  } catch (error) {
+    failed2 = true;
+    console.error("[LOGS] Failed to load older logs", error);
+  } finally {
+    setLoading(false);
+    if (failed2) {
+      element2("logs-scope").textContent = _("Failed to load logs");
+    }
+  }
+}
 async function clearLogs() {
-  if (loading2 || !rawLogs) {
+  if (loading2) {
     return;
   }
   setLoading(true);
@@ -17886,6 +18021,8 @@ async function clearLogs() {
       throw new Error(response.error);
     }
     rawLogs = "";
+    pages = [];
+    viewingHistory = false;
     renderLogs(true);
   } catch (error) {
     console.error("[LOGS] Failed to clear logs", error);
@@ -17907,6 +18044,29 @@ function downloadVisibleLogs() {
     downloadAsTxt(visibleLogs, `nexroute-logs-${timestamp2}`);
   }
 }
+async function downloadAllLogs() {
+  if (loading2) {
+    return;
+  }
+  setLoading(true);
+  let failed2 = false;
+  try {
+    const response = await NexRouteShellMethods.exportLogs();
+    if (!response.success) {
+      throw new Error(response.error);
+    }
+    const timestamp2 = (/* @__PURE__ */ new Date()).toISOString().replace(/[:.]/g, "-");
+    downloadAsTxt(response.data, `nexroute-logs-${timestamp2}`);
+  } catch (error) {
+    failed2 = true;
+    console.error("[LOGS] Failed to download logs", error);
+  } finally {
+    setLoading(false);
+    if (failed2) {
+      element2("logs-scope").textContent = _("Failed to load logs");
+    }
+  }
+}
 async function initController5() {
   if (controllerInitialized2) {
     return;
@@ -17922,12 +18082,21 @@ async function initController5() {
   element2("logs-search").addEventListener("input", () => renderLogs(true));
   autoRefresh.addEventListener("change", () => {
     if (autoRefresh.checked) {
-      void refreshLogs();
+      void refreshLogs(true);
     }
   });
   element2("logs-clear").addEventListener("click", clearLogs);
   element2("logs-copy").addEventListener("click", copyVisibleLogs);
   element2("logs-download").addEventListener("click", downloadVisibleLogs);
+  element2("logs-download-all").addEventListener("click", downloadAllLogs);
+  element2("logs-older").addEventListener("click", loadOlder);
+  element2("logs-latest").addEventListener("click", () => refreshLogs(true));
+  const output = element2("logs-output");
+  output.addEventListener("scroll", () => {
+    if (output.scrollTop <= 24 && output.scrollHeight > output.clientHeight) {
+      void loadOlder();
+    }
+  });
   store.subscribe((next, prev) => {
     if (next.tabService.current === "logs" && prev.tabService.current !== "logs" && (!logsLoaded || autoRefresh.checked)) {
       void refreshLogs();
@@ -18045,7 +18214,16 @@ fill the column. */
 }
 
 .fkp_logs-page__actions {
+    flex-wrap: wrap;
     gap: 0.4em;
+}
+
+.fkp_logs-page__history {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5em;
+    margin-bottom: 0.75em;
 }
 
 .fkp_logs-page__output {
