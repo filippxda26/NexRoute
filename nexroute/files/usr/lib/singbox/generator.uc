@@ -1679,7 +1679,12 @@ function add_fully_routed_ips_rules(config, section) {
         return;
 
     let action = option(section, "action", "");
-    if (action == "bypass" || action == "direct")
+    // With extended FakeIP disabled, a whole-device connection terminates DNS
+    // selection at its own section, just like its unconditional traffic rule.
+    // Lower sections must not synthesize addresses for that device. The opt-in
+    // extended fallback still runs after explicit section DNS and static hosts.
+    if (action == "bypass" || action == "direct" ||
+        (connections.is_connections_action(action) && !bool_option(runtime_settings(), "fakeip_fully_routed", false)))
         for (let dns_matchers in device_matcher_variants(section, "fully_routed_ips", true))
             add_device_dns_rules(config, dns_matchers, action == "direct" ? runtime_constants.DNSMASQ_DNS_SERVER_TAG : unmatched_dns_server_tag(), int_option(runtime_settings(), "dns_rewrite_ttl", "60"));
 

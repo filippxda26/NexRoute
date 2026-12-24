@@ -321,6 +321,49 @@ t.test("explicit section FakeIP synthesizes AAAA only after real IPv6 is found",
     t.eq(config.dns.strategy, "prefer_ipv6");
 });
 
+t.test("without extended FakeIP a whole-device connection stops lower DNS sections at its priority", () => {
+    let mac = "02:00:00:00:00:21";
+    let lower_regex = "(^|\\.)yummystatus\\.me$";
+    let sections = [
+        { ".name": "higher", action: "connection", destinations: "youtube.example",
+            outbound_jsons: [ "{\"type\":\"direct\"}" ] },
+        { ".name": "germany", action: "connection",
+            fully_routed_ips: [ "@mac:" + mac, "192.168.1.20/32", "2001:db8::20/128", "@system" ],
+            outbound_jsons: [ "{\"type\":\"direct\"}" ] },
+        { ".name": "vera", action: "connection", destinations: "regex:" + lower_regex,
+            outbound_jsons: [ "{\"type\":\"direct\"}" ] }
+    ];
+    let devices = [
+        (r) => q.has(r.source_mac_address, mac),
+        (r) => q.has(r.source_ip_cidr, "192.168.1.20/32") && q.has(r.source_ip_cidr, "2001:db8::20/128"),
+        (r) => q.has(r.inbound, "system-dns-in") && r.source_ip_cidr == null && r.source_mac_address == null
+    ];
+    for (let mode in [ "forkop", "router" ]) {
+        let config = build({ settings: { ...DNS, fakeip_fully_routed: "0", unmatched_dns_mode: mode }, section: sections });
+        let server = mode == "router" ? "dnsmasq-server" : "dns-server";
+        let higher_a = q.dns_rule_index(config, (r) => r.server == "fakeip-server" && q.has(r.domain_suffix, "youtube.example") && q.has(r.query_type, "A"));
+        // AAAA uses evaluate, a response-only FakeIP rule, then scoped response/failure rules.
+        let higher_aaaa = q.dns_rule_index(config, (r) => r.action == "predefined" && q.has(r.domain_suffix, "youtube.example") && q.has(r.query_type, "AAAA"));
+        let lower = q.dns_rule_index(config, (r) => r.server == "fakeip-server" && q.has(r.domain_regex, lower_regex));
+        t.ok(higher_a >= 0 && higher_aaaa >= 0 && lower >= 0);
+        for (let device in devices) {
+            let at = q.dns_rule_index(config, (r) => device(r) && r.server == server &&
+                r.action == "route" && r.query_type == null && r.domain == null &&
+                r.domain_suffix == null && r.domain_regex == null && r.rule_set == null);
+            t.ok(at > higher_a && at > higher_aaaa && at < lower,
+                "the scoped real DNS rule stops A and AAAA before the lower regex");
+        }
+        let scoped = q.dns_rule(config, (r) => q.has(r.source_mac_address, mac) && r.server == server &&
+            r.query_type == null && r.domain_regex == null && r.domain_suffix == null);
+        t.ok(scoped != null && q.has(scoped.inbound, "source-dns-in"), "the MAC rule is restricted to captured client DNS");
+        t.eq(config.dns.rules[lower].source_mac_address, null, "other devices can still match the lower domain");
+        let higher_route = q.route_rule_index(config, (r) => r.outbound == "higher" && q.has(r.domain_suffix, "youtube.example"));
+        let germany_route = q.route_rule_index(config, (r) => r.outbound == "germany" && q.has(r.source_mac_address, mac));
+        let lower_route = q.route_rule_index(config, (r) => r.outbound == "vera" && q.has(r.domain_regex, lower_regex));
+        t.ok(higher_route >= 0 && germany_route > higher_route && lower_route > germany_route);
+    }
+});
+
 t.test("extended FakeIP is opt-in and applies to unmatched address queries of fully routed devices", () => {
     let mac = "02:00:00:00:00:11";
     let sections = [

@@ -845,7 +845,8 @@ t.test("fully routed devices follow their section at its priority", () => {
         "a fully routed bypass takes real addresses for every domain");
     t.ok(q.dns_rule(f, (r) => r.server == "dns-server" && has(r.inbound, "system-dns-in") && r.source_ip_cidr == null && every_query(r)) != null,
         "the System bypass takes real addresses from the server unmatched queries use");
-    t.eq(q.dns_rule(f, (r) => has(r.source_ip_cidr, "192.168.1.40/32")), null, "a fully routed proxy keeps the normal FakeIP policy");
+    t.ok(q.dns_rule(f, (r) => r.server == "dns-server" && has(r.source_ip_cidr, "192.168.1.40/32") && every_query(r)) != null,
+        "a fully routed proxy without extended FakeIP takes real DNS at its section priority");
 
     let higher = q.dns_rule_index(f, (r) => r.server == "fakeip-server" && has(r.domain_suffix, "forced-higher.test"));
     let forced = q.dns_rule_index(f, (r) => r.server == "dns-server" && has(r.source_ip_cidr, "192.168.1.20/32") && every_query(r));
