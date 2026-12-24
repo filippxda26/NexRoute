@@ -3086,9 +3086,6 @@ msgstr "Полный обход соединения недоступен"
 msgid "Group repeated EOF errors"
 msgstr "Группировать повторяющиеся ошибки EOF"
 
-msgid "Grouping affects the display only; copied and downloaded logs remain complete."
-msgstr "Группировка влияет только на отображение; при копировании и скачивании журнал остаётся полным."
-
 msgid "Repeated connection EOF via %s: %s errors"
 msgstr "Повторяющиеся ошибки соединения EOF через %s: %s"
 

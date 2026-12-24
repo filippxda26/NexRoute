@@ -4220,10 +4220,6 @@ msgstr ""
 msgid "Group repeated EOF errors"
 msgstr ""
 
-#: fe-app-nexroute/src/nexroute/tabs/logs/render.ts
-msgid "Grouping affects the display only; copied and downloaded logs remain complete."
-msgstr ""
-
 #: fe-app-nexroute/src/nexroute/tabs/logs/filterLogs.ts
 msgid "Repeated connection EOF via %s: %s errors"
 msgstr ""
@@ -4257,5 +4253,6 @@ msgstr ""
 msgid "Viewing history. Select Latest logs to resume auto refresh."
 msgstr ""
 
+#: fe-app-nexroute/src/nexroute/tabs/logs/render.ts
 msgid "Grouping affects the display only; copied and downloaded lines remain ungrouped."
 msgstr ""
