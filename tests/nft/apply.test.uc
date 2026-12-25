@@ -224,6 +224,7 @@ t.test("router-owned IPv6 destinations and inbound replies bypass full-device ca
     let lines = script_lines({ settings: {}, section: [
         { ".name": "full", action: "connection", fully_routed_ips: [ "@mac:02:00:00:00:00:ab" ] }
     ] });
+    lacks(lines, "64:ff9b::/96", "NAT64 Internet destinations must not bypass full-device capture");
     let local = T + "mangle iifname @nexroute_interfaces meta nfproto ipv6 fib daddr type local return";
     let jump = T + "mangle jump priority_rules";
     before(lines, T + "mangle ct direction reply return", jump, "inbound SSH replies leave capture");

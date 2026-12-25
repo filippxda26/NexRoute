@@ -274,6 +274,25 @@ t.test("MAC devices keep source constraints in DNS and route rules", () => {
     t.ok(q.dns_rule(config, (r) => q.has(r.source_mac_address, "02:00:00:00:00:12")) != null);
 });
 
+t.test("whole-device Connection routes arbitrary TCP and UDP for both client address families", () => {
+    let mac = "02:00:00:00:00:ab";
+    let config = build({ settings: { ...DNS }, section: [
+        { ".name": "protected", enabled: "1", action: "connection",
+            fully_routed_ips: [ "@mac:" + mac ],
+            outbound_jsons: [ "{\"type\":\"socks\",\"server\":\"198.51.100.10\",\"server_port\":1080}" ] },
+        { ".name": "lower", enabled: "1", action: "bypass", destinations: "example.org" }
+    ] });
+    let at = q.route_rule_index(config, (r) => r.outbound == "protected" && q.has(r.source_mac_address, mac));
+    t.ok(at >= 0);
+    let rule = config.route.rules[at];
+    t.eq(rule.action, "route");
+    t.ok(q.has(rule.inbound, "tproxy-in") && q.has(rule.inbound, "tproxy6-in"));
+    for (let key in [ "protocol", "network", "port", "port_range", "domain", "domain_suffix", "ip_cidr", "ip_version" ])
+        t.eq(rule[key], null, "whole-device capture is not restricted by " + key);
+    let lower = q.route_rule_index(config, (r) => r.outbound == "direct-out" && q.has(r.domain_suffix, "example.org"));
+    t.ok(lower > at, "the whole-device route precedes lower direct exceptions");
+});
+
 t.test("explicit section FakeIP synthesizes AAAA only after real IPv6 is found", () => {
     let source = "192.168.1.20/32";
     let config = build({
