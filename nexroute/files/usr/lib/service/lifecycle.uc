@@ -176,8 +176,8 @@ function build_nft() {
     }
 }
 
-function apply_nft(built) {
-    nft.apply(built);
+function apply_nft(built, paused) {
+    nft.apply(built, paused);
     if (!common.write_file_atomic(paths.applied_nft, built.script))
         log("warn", "Failed to record the applied nftables rules; the next apply rebuilds them");
 }
@@ -574,7 +574,7 @@ function reload_runtime(reason) {
     if (nft_changed) {
         rulesets.stop_worker();
         try {
-            apply_nft(built);
+            apply_nft(built, config_changed || forced);
         }
         catch (e) {
             return abort_reload(e.message, true);
