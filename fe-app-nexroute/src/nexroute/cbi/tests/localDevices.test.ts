@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import {
   buildLocalDevices,
+  deviceMacLabel,
   localDevicePickerOptions,
   normalizeDeviceSelector,
   normalizeDeviceSelectors,
@@ -77,6 +78,39 @@ const staticHosts = [
 ];
 
 describe('manual device selectors', () => {
+  it('displays unknown and known MACs in uppercase without changing the key', () => {
+    const selector = '@mac:da:00:00:00:00:af';
+    const devices = buildLocalDevices(
+      {},
+      {
+        dhcp_leases: [
+          {
+            hostname: 'Phone',
+            macaddr: 'DA:00:00:00:00:AF',
+            ipaddr: '192.0.2.2',
+          },
+          { macaddr: 'DA:00:00:00:00:AB', ipaddr: '192.0.2.3' },
+        ],
+      },
+      [],
+      [],
+    );
+    expect(devices.macChoices[selector]).toBe(
+      'Phone (MAC DA:00:00:00:00:AF)',
+    );
+    expect(devices.macChoices['@mac:da:00:00:00:00:ab']).toBe(
+      'DA:00:00:00:00:AB',
+    );
+    expect(deviceMacLabel(selector, devices.macChoices)).toBe(
+      'Phone (MAC DA:00:00:00:00:AF)',
+    );
+    expect(deviceMacLabel('da:00:00:00:00:af')).toBe('DA:00:00:00:00:AF');
+    expect(deviceMacLabel(selector)).toBe('DA:00:00:00:00:AF');
+    expect(normalizeDeviceSelector('DA:00:00:00:00:AF')).toBe(selector);
+    expect(deviceMacLabel('2001:db8::1')).toBeUndefined();
+    expect(deviceMacLabel('@system')).toBeUndefined();
+  });
+
   it('normalizes a bare MAC and the stored format to the same selector', () => {
     expect(normalizeDeviceSelector(' DA:00:00:00:00:AF ')).toBe(
       '@mac:da:00:00:00:00:af',
