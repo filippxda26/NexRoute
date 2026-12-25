@@ -8,6 +8,7 @@ let connections = require("config.connections");
 let singbox_constants = require("singbox.constants");
 let nft_state = require("nft.state");
 let nft_sections = require("nft.sections");
+let full_udp = require("config.full_device_udp");
 
 const CONFIG_NAME = "nexroute";
 const TABLE = constants.NFT_TABLE_NAME;
@@ -127,16 +128,23 @@ function add_held_flow_rule(chain, mark) {
 
 // While sing-box rebinds its listeners its traffic is dropped, not sent direct: a forwarded
 // packet would be offloaded past this table for good.
-function capture_command(active) {
+function pause_commands() {
     let chain = [ "inet", TABLE, PAUSE_CHAIN ];
-    let commands = [ [ "flush", "chain", ...chain ] ];
+    return [
+        [ "add", "rule", ...chain, ...marked(FAKEIP_MARK), "counter", "drop" ],
+        [ "add", "rule", ...chain, ...marked(ROUTER_MARK), "counter", "drop" ],
+        [ "add", "rule", ...chain, "counter", "accept" ]
+    ];
+}
+
+function capture_command(active) {
+    let commands = [ [ "flush", "chain", "inet", TABLE, PAUSE_CHAIN ] ];
     if (!active)
-        push(commands, [ "add", "rule", ...chain, ...marked(FAKEIP_MARK), "counter", "drop" ],
-            [ "add", "rule", ...chain, ...marked(ROUTER_MARK), "counter", "drop" ], [ "add", "rule", ...chain, "counter", "accept" ]);
+        push(commands, ...pause_commands());
     return [ "nft", join("; ", map(commands, (command) => join(" ", command))) ];
 }
 
-function add_base(settings, excluded_router, excluded, native_dns, native_transport) {
+function add_base(settings, excluded_router, excluded, native_dns, native_transport, udp_devices) {
     let system_tproxy_port = singbox_constants.SYSTEM_TPROXY_INBOUND_PORT;
 
     nft([ "add", "table", "inet", TABLE ]);
@@ -220,6 +228,18 @@ function add_base(settings, excluded_router, excluded, native_dns, native_transp
         for (let proto in [ "tcp", "udp" ])
             add_rule("proxy", [ "iifname", "lo", ...marked(ROUTER_MARK), "meta", "l4proto", proto,
                 "tproxy", family == 6 ? "ip6" : "ip", "to", tproxy_target(family, system_tproxy_port), "counter", "accept" ]);
+    // All captured UDP from these MACs uses an identity-preserving inbound.
+    // The packet was already classified by the normal priority rules; this
+    // neither captures explicit bypasses nor changes the reply/SSH handling.
+    for (let device in udp_devices) {
+        let identity = [ "iifname", "@" + INTERFACES, "ether", "saddr", device.mac,
+            ...marked(FAKEIP_MARK), "meta", "l4proto", "udp" ];
+        add_rule("proxy", [ ...identity, "tproxy", "ip", "to", "127.0.0.1:" + device.port, "counter", "accept" ]);
+        add_rule("proxy", [ ...identity, "tproxy", "ip6", "to", tproxy_target(6, device.port), "counter", "accept" ]);
+        // A missing dedicated socket must not fall through to the generic
+        // inbound, which cannot reliably recover the device's MAC.
+        add_rule("proxy", [ ...identity, "counter", "drop" ]);
+    }
     for (let family in [ 4, 6 ])
         for (let proto in [ "tcp", "udp" ])
             add_rule("proxy", [ ...marked(FAKEIP_MARK), "meta", "l4proto", proto,
@@ -445,7 +465,7 @@ function build() {
     lines = [];
     skipped = [];
     let native_transport = length(filter(planned.sections, (entry) => entry.matchers.dynamic_direct)) > 0;
-    add_base(settings, excluded.router, excluded, native_dns, native_transport);
+    add_base(settings, excluded.router, excluded, native_dns, native_transport, full_udp.plan(sections));
     for (let entry in planned.sections)
         add_section_rules(entry.matchers);
     add_fakeip_output();
@@ -559,11 +579,16 @@ function refusal(result) {
     return first == null ? "no output" : substr(first, 0, 200);
 }
 
-function apply(built) {
+function apply(built, paused) {
     for (let message in built.skipped)
         exec.log("warn", message);
     ensure_tproxy_routing();
-    let result = exec.feed([ "nft", "-f", "-" ], join("\n", reset_lines(built.kept)) + "\n" + built.script);
+    let script = join("\n", reset_lines(built.kept)) + "\n" + built.script;
+    // Install the new port-to-MAC map with capture paused in the same
+    // transaction when the core still has the old map.
+    if (paused)
+        script += join("\n", map(pause_commands(), (command) => join(" ", command))) + "\n";
+    let result = exec.feed([ "nft", "-f", "-" ], script);
     if (result.status != 0)
         die("nft refused the ruleset: " + refusal(result));
 }

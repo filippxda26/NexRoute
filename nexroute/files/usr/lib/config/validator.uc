@@ -9,6 +9,7 @@ let rule_config = require("config.rule");
 let core_version = require("core.version");
 let packages = require("core.packages");
 let connections = require("config.connections");
+let full_udp = require("config.full_device_udp");
 let singbox_constants = require("singbox.constants");
 let rulesets = require("singbox.rulesets");
 let runtime_dns = require("singbox.dns");
@@ -1244,6 +1245,8 @@ function validate_server_listen_ports() {
         as_string(singbox_constants.CLASH_API_CONTROLLER_PORT)
     ])
         owners["tcp/" + port] = owners["udp/" + port] = "a NexRoute inbound";
+    for (let device in full_udp.plan(sections_by_type("section")))
+        owners["udp/" + device.port] = "a NexRoute whole-device UDP inbound";
 
     for (let server in sections_by_type("server")) {
         server = object_or_empty(server);

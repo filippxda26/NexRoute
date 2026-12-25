@@ -238,6 +238,26 @@ t.test("an answer to a connection the other side opened never reaches the sectio
         "a server on the router and sing-box answering a client it captured");
 });
 
+t.test("whole-device MAC UDP identity reaches both dedicated TProxy sockets before the generic fallback", () => {
+    let lines = script_lines({ settings: {}, section: [
+        { ".name": "second", action: "connection", fully_routed_ips: [ "@mac:02:00:00:00:00:ac" ] },
+        { ".name": "first", action: "connection", fully_routed_ips: [ "@mac:02:00:00:00:00:ab" ] },
+        { ".name": "disabled", enabled: "0", action: "connection", fully_routed_ips: [ "@mac:02:00:00:00:00:ad" ] }
+    ] });
+    for (let pair in [ [ "02:00:00:00:00:ab", 16200 ], [ "02:00:00:00:00:ac", 16201 ] ]) {
+        let prefix = T + "proxy iifname @nexroute_interfaces ether saddr " + pair[0] +
+            " meta mark & 0x04000000 == 0x04000000 meta l4proto udp ";
+        let drop = prefix + "counter drop";
+        before(lines, prefix + "tproxy ip to 127.0.0.1:" + pair[1] + " counter accept", drop, "IPv4 dedicated UDP");
+        before(lines, prefix + "tproxy ip6 to [::1]:" + pair[1] + " counter accept", drop, "IPv6 dedicated UDP");
+        before(lines, drop, T + "proxy meta mark & 0x04000000 == 0x04000000 meta l4proto udp tproxy ip to :1602 counter accept",
+            "a missing identity socket cannot fall through to the generic UDP inbound");
+    }
+    lacks(lines, "16202");
+    lacks(lines, "proxy iifname @nexroute_interfaces ether saddr 02:00:00:00:00:ad");
+    before(lines, T + "mangle ct direction reply return", T + "mangle jump priority_rules", "SSH replies are not marked");
+});
+
 t.test("router-owned IPv6 destinations and inbound replies bypass full-device capture", () => {
     let lines = script_lines({ settings: {}, section: [
         { ".name": "full", action: "connection", fully_routed_ips: [ "@mac:02:00:00:00:00:ab" ] }
