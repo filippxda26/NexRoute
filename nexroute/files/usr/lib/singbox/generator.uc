@@ -2044,13 +2044,6 @@ function build(context) {
     add_source_aware_dns_fallback(config);
     add_tunnel_dns_rules(config);
     add_server_routes(config, servers, sections);
-    // If source classification fails, sniffed STUN from the client capture
-    // must not fall through to the implicit direct outbound. Keep explicit
-    // section routes and server inbounds unchanged.
-    if (length(filter(sections, (section) =>
-        connections.is_connections_action(option(section, "action", "")) &&
-        connections.device_matchers(section, "fully_routed_ips").selected)) > 0)
-        push(config.route.rules, { inbound: client_tproxy_inbound_matcher(), protocol: "stun", action: "reject" });
     add_service_mixed_proxy(config, settings);
     if (bool_option(settings, "connection_quality_logs", false))
         config.dns.rules = [ ...runtime_dns.quality_rules(config.dns.servers), ...config.dns.rules ];
