@@ -1,6 +1,0 @@
-// Optional Firefox profile settings. Not applied by NexRoute.
-// Keep IPv6 enabled; suppress host candidates while testing STUN through NexRoute.
-user_pref("media.peerconnection.ice.no_host", true);
-user_pref("media.peerconnection.ice.obfuscate_host_addresses", true);
-// Optional stricter mode: uncomment only if TURN-only calls are acceptable.
-// user_pref("media.peerconnection.ice.relay_only", true);
