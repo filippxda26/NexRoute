@@ -13146,6 +13146,14 @@ var SYSTEM_DEVICE_VALUE = "@system";
 function isMacDeviceValue(value) {
   return /^@mac:(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(value);
 }
+function normalizeDeviceSelector(value) {
+  const normalized = value.trim();
+  const mac = normalized.match(/^(?:@mac:)?((?:[0-9a-f]{2}:){5}[0-9a-f]{2})$/i);
+  return mac ? "@mac:" + mac[1].toLowerCase() : normalized;
+}
+function normalizeDeviceSelectors(values) {
+  return [...new Set(normalizeOptionValues(values).map(normalizeDeviceSelector))];
+}
 var NO_LOCAL_DEVICES = {
   choices: {},
   order: [],
@@ -13349,7 +13357,7 @@ function localDevicePickerOptions(data, macOnly = false) {
   return { choices, order: Object.keys(choices) };
 }
 function createLocalDeviceDynamicListWidget(option2, section_id, cfgvalue, macOnly = false) {
-  const values = normalizeOptionValues(
+  const values = normalizeDeviceSelectors(
     cfgvalue != null ? cfgvalue : option2.default
   );
   const shouldResolveExistingLabels = namesALocalDevice(values);
@@ -24360,7 +24368,7 @@ function makeDeviceOptionsExclusive(firstOption, secondOption) {
     if (changing) {
       return;
     }
-    const selected = new Set(normalizeOptionValues(value));
+    const selected = new Set(normalizeDeviceSelectors(value));
     if (!selected.size) {
       return;
     }
@@ -24369,7 +24377,9 @@ function makeDeviceOptionsExclusive(firstOption, secondOption) {
       return;
     }
     const current = normalizeOptionValues(widget.getValue());
-    const filtered = current.filter((item) => !selected.has(item));
+    const filtered = current.filter(
+      (item) => !selected.has(normalizeDeviceSelector(item))
+    );
     if (stringArraysEqual(current, filtered)) {
       return;
     }
@@ -24497,15 +24507,18 @@ function addLocalDeviceSubnetDynamicField(section2, config) {
   o.modalonly = true;
   o.placeholder = _("Device, MAC or IP");
   o.validate = function(_section_id, value) {
-    if (!value || value.length === 0) {
+    const normalized = normalizeDeviceSelector(value || "");
+    if (!normalized || normalized === SYSTEM_DEVICE_VALUE || isMacDeviceValue(normalized)) {
       return true;
     }
-    if (value === SYSTEM_DEVICE_VALUE || isMacDeviceValue(value)) {
-      return true;
-    }
-    return validateSubnet(value);
+    return validateSubnet(normalized);
   };
-  configureConditionListStorage(o, config.key);
+  o.load = function(section_id) {
+    return normalizeDeviceSelectors(getConfigListValues(section_id, config.key));
+  };
+  o.write = function(section_id, value) {
+    writeListOption(section_id, config.key, normalizeDeviceSelectors(value));
+  };
   o.renderWidget = function(section_id, _option_index, cfgvalue) {
     return createLocalDeviceDynamicListWidget(this, section_id, cfgvalue, true);
   };
@@ -31110,10 +31123,23 @@ function addNetworkOptions(section2) {
   );
   excludedDevicesOption.placeholder = _("Device, MAC or IP");
   excludedDevicesOption.validate = function(_section_id, value) {
-    if (!value || value.length === 0 || value === SYSTEM_DEVICE_VALUE || isMacDeviceValue(value)) {
+    const normalized = normalizeDeviceSelector(value || "");
+    if (!normalized || normalized === SYSTEM_DEVICE_VALUE || isMacDeviceValue(normalized)) {
       return true;
     }
-    return validateSubnet(value);
+    return validateSubnet(normalized);
+  };
+  excludedDevicesOption.load = function(section_id) {
+    return normalizeDeviceSelectors(
+      getConfigListValues(section_id, "routing_excluded_ips")
+    );
+  };
+  excludedDevicesOption.write = function(section_id, value) {
+    writeListOption(
+      section_id,
+      "routing_excluded_ips",
+      normalizeDeviceSelectors(value)
+    );
   };
   excludedDevicesOption.renderWidget = function(section_id, _option_index, cfgvalue) {
     return createLocalDeviceDynamicListWidget(this, section_id, cfgvalue, true);

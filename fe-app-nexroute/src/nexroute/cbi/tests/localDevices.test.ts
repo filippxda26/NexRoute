@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { buildLocalDevices, localDevicePickerOptions } from '../localDevices';
+import {
+  buildLocalDevices,
+  localDevicePickerOptions,
+  normalizeDeviceSelector,
+  normalizeDeviceSelectors,
+} from '../localDevices';
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -70,6 +75,28 @@ const staticHosts = [
   { name: 'nas', ip: '192.168.1.10', mac: '02:00:00:00:00:30' },
   { ip: '192.168.1.11', mac: '02:00:00:00:00:31' },
 ];
+
+describe('manual device selectors', () => {
+  it('normalizes a bare MAC and the stored format to the same selector', () => {
+    expect(normalizeDeviceSelector(' DA:00:00:00:00:AF ')).toBe(
+      '@mac:da:00:00:00:00:af',
+    );
+    expect(normalizeDeviceSelector('@MAC:DA:00:00:00:00:AF')).toBe(
+      '@mac:da:00:00:00:00:af',
+    );
+    expect(
+      normalizeDeviceSelectors(['DA:00:00:00:00:AF', '@mac:da:00:00:00:00:af']),
+    ).toEqual(['@mac:da:00:00:00:00:af']);
+  });
+
+  it('preserves IPv4, IPv6, subnets and System', () => {
+    const values = ['192.0.2.1', '2001:DB8::1', '2001:db8::/64', '@system'];
+    expect(normalizeDeviceSelectors(values)).toEqual(values);
+    expect(normalizeDeviceSelector('DA:00:00:00:00:ZZ')).toBe(
+      'DA:00:00:00:00:ZZ',
+    );
+  });
+});
 
 describe('the devices the picker offers', () => {
   it('names each device the router knows by its name', () => {

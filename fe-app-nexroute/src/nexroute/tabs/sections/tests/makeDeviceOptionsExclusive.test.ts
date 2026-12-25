@@ -51,6 +51,17 @@ describe('two device lists that exclude each other', () => {
     expect(filtered.widget.values).toEqual([]);
   });
 
+  it('treats a typed MAC and a selected MAC as the same device', () => {
+    const { filtered, forced } = pair(
+      ['DA:00:00:00:00:AF'],
+      ['@mac:da:00:00:00:00:af', '192.0.2.2/32'],
+    );
+
+    filtered.onDeviceListChange('section', filtered.widget.values);
+
+    expect(forced.widget.values).toEqual(['192.0.2.2/32']);
+  });
+
   it('does not bounce the change back', () => {
     const { filtered, forced } = pair(['192.0.2.1/32'], ['192.0.2.1/32']);
 
