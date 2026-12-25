@@ -196,6 +196,10 @@ function add_base(settings, excluded_router, excluded, native_dns, native_transp
     add_rule("mangle", [ "iifname", "@" + INTERFACES, "meta", "l4proto", "{ tcp, udp }", "th", "dport", "53", "return" ]);
     add_rule("mangle", [ "iifname", "@" + INTERFACES, "ip", "daddr", "@" + LOCAL4, "return" ]);
     add_rule("mangle", [ "iifname", "@" + INTERFACES, "ip6", "daddr", "@" + LOCAL6, "return" ]);
+    // A provider-assigned global IPv6 can belong to the router itself.
+    // Leave local services to the input firewall, not the transparent proxy.
+    // Do not match the packet mark: the TProxy table has a local ::/0 route.
+    add_rule("mangle", [ "iifname", "@" + INTERFACES, "meta", "nfproto", "ipv6", "fib", "daddr", "type", "local", "return" ]);
     // Keep an existing flow on the direct path even after the DNS TTL expires.
     // The mask excludes flows held by either sing-box inbound.
     if (native_transport)

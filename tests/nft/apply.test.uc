@@ -220,6 +220,26 @@ t.test("an answer to a connection the other side opened never reaches the sectio
         "a server on the router and sing-box answering a client it captured");
 });
 
+t.test("router-owned IPv6 destinations and inbound replies bypass full-device capture", () => {
+    let lines = script_lines({ settings: {}, section: [
+        { ".name": "full", action: "connection", fully_routed_ips: [ "@mac:02:00:00:00:00:ab" ] }
+    ] });
+    let local = T + "mangle iifname @nexroute_interfaces meta nfproto ipv6 fib daddr type local return";
+    let jump = T + "mangle jump priority_rules";
+    before(lines, T + "mangle ct direction reply return", jump, "inbound SSH replies leave capture");
+    before(lines, T + "mangle iifname @nexroute_interfaces ip6 daddr @localv6 return", local, "static local ranges first");
+    before(lines, local, jump, "router-owned global IPv6 stays local");
+    before(lines, T + "mangle iifname @nexroute_interfaces meta l4proto { tcp, udp } th dport 53 return", local,
+        "DNS keeps its existing capture path");
+    for (let family in [ [ "ip", "localv4", ":" ], [ "ip6", "localv6", "[::1]:" ] ])
+        for (let proto in [ "tcp", "udp" ]) {
+            has(lines, T + "priority_rules iifname @nexroute_interfaces ether saddr { 02:00:00:00:00:ab } " +
+                family[0] + " daddr != @" + family[1] + " meta l4proto " + proto + " meta mark set 0x04000000 counter accept");
+            has(lines, T + "proxy meta mark & 0x04000000 == 0x04000000 meta l4proto " + proto +
+                " tproxy " + family[0] + " to " + family[2] + "1602 counter");
+        }
+});
+
 t.test("section rules keep configuration order and reach only the traffic their devices send", () => {
     let lines = script_lines({ settings: {}, section: priority_sections() });
     let local = "ip daddr != @localv4 ";
