@@ -4,9 +4,12 @@ import { wholeNumberField } from '../../../../validators/fields';
 import {
   createLocalDeviceDynamicListWidget,
   isMacDeviceValue,
+  normalizeDeviceSelector,
+  normalizeDeviceSelectors,
   SYSTEM_DEVICE_VALUE,
 } from '../../../cbi/localDevices';
 import { loadOutgoingDevices } from '../../../cbi/outgoingDevices';
+import { getConfigListValues, writeListOption } from '../../../cbi/uci';
 
 export function addNetworkOptions(section: CBISection) {
   const excludedDevicesOption = section.option(
@@ -22,16 +25,28 @@ export function addNetworkOptions(section: CBISection) {
     _section_id: string,
     value: string,
   ) {
+    const normalized = normalizeDeviceSelector(value || '');
     if (
-      !value ||
-      value.length === 0 ||
-      value === SYSTEM_DEVICE_VALUE ||
-      isMacDeviceValue(value)
+      !normalized ||
+      normalized === SYSTEM_DEVICE_VALUE ||
+      isMacDeviceValue(normalized)
     ) {
       return true;
     }
 
-    return validateSubnet(value);
+    return validateSubnet(normalized);
+  };
+  excludedDevicesOption.load = function (section_id: string) {
+    return normalizeDeviceSelectors(
+      getConfigListValues(section_id, 'routing_excluded_ips'),
+    );
+  };
+  excludedDevicesOption.write = function (section_id: string, value: unknown) {
+    writeListOption(
+      section_id,
+      'routing_excluded_ips',
+      normalizeDeviceSelectors(value),
+    );
   };
   excludedDevicesOption.renderWidget = function (
     section_id,

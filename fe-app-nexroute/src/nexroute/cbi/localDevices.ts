@@ -26,6 +26,16 @@ export function isMacDeviceValue(value: string): boolean {
   return /^@mac:(?:[0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(value);
 }
 
+export function normalizeDeviceSelector(value: string): string {
+  const normalized = value.trim();
+  const mac = normalized.match(/^(?:@mac:)?((?:[0-9a-f]{2}:){5}[0-9a-f]{2})$/i);
+  return mac ? '@mac:' + mac[1].toLowerCase() : normalized;
+}
+
+export function normalizeDeviceSelectors(values: unknown): string[] {
+  return [...new Set(normalizeOptionValues(values).map(normalizeDeviceSelector))];
+}
+
 export interface LocalDevices {
   choices: Record<string, string>;
   order: string[];
@@ -337,7 +347,7 @@ export function createLocalDeviceDynamicListWidget(
   cfgvalue: unknown,
   macOnly = false,
 ): Promise<HTMLElement> {
-  const values = normalizeOptionValues(
+  const values = normalizeDeviceSelectors(
     cfgvalue != null ? cfgvalue : option.default,
   );
   const shouldResolveExistingLabels = namesALocalDevice(values);

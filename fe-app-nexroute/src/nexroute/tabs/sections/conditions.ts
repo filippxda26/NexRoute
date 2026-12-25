@@ -11,6 +11,8 @@ import {
   SYSTEM_DEVICE_VALUE,
   createLocalDeviceDynamicListWidget,
   isMacDeviceValue,
+  normalizeDeviceSelector,
+  normalizeDeviceSelectors,
 } from '../../cbi/localDevices';
 import {
   getConfigListValues,
@@ -36,7 +38,7 @@ export function makeDeviceOptionsExclusive(
       return;
     }
 
-    const selected = new Set(normalizeOptionValues(value));
+    const selected = new Set(normalizeDeviceSelectors(value));
     if (!selected.size) {
       return;
     }
@@ -47,7 +49,9 @@ export function makeDeviceOptionsExclusive(
     }
 
     const current = normalizeOptionValues(widget.getValue());
-    const filtered = current.filter((item) => !selected.has(item));
+    const filtered = current.filter(
+      (item) => !selected.has(normalizeDeviceSelector(item)),
+    );
     if (stringArraysEqual(current, filtered)) {
       return;
     }
@@ -234,16 +238,23 @@ export function addLocalDeviceSubnetDynamicField(
   o.modalonly = true;
   o.placeholder = _('Device, MAC or IP');
   o.validate = function (_section_id: string, value: string) {
-    if (!value || value.length === 0) {
-      return true;
-    }
-    if (value === SYSTEM_DEVICE_VALUE || isMacDeviceValue(value)) {
+    const normalized = normalizeDeviceSelector(value || '');
+    if (
+      !normalized ||
+      normalized === SYSTEM_DEVICE_VALUE ||
+      isMacDeviceValue(normalized)
+    ) {
       return true;
     }
 
-    return validateSubnet(value);
+    return validateSubnet(normalized);
   };
-  configureConditionListStorage(o, config.key);
+  o.load = function (section_id: string) {
+    return normalizeDeviceSelectors(getConfigListValues(section_id, config.key));
+  };
+  o.write = function (section_id: string, value: unknown) {
+    writeListOption(section_id, config.key, normalizeDeviceSelectors(value));
+  };
   o.renderWidget = function (
     section_id: string,
     _option_index,
