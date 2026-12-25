@@ -46,10 +46,10 @@ t.test("the base table captures the source interfaces, FakeIP and the TProxy inb
     before(lines, T + "mangle iifname @nexroute_interfaces meta l4proto { tcp, udp } th dport 53 return", T + "mangle jump priority_rules",
         "client DNS is left to the capture");
     has(lines, T + "mangle jump priority_rules");
-    has(lines, T + "proxy meta mark & 0x04000000 == 0x04000000 meta l4proto tcp tproxy ip to :1602 counter");
-    has(lines, T + "proxy meta mark & 0x04000000 == 0x04000000 meta l4proto tcp tproxy ip6 to [::1]:1602 counter");
+    has(lines, T + "proxy meta mark & 0x04000000 == 0x04000000 meta l4proto tcp tproxy ip to :1602 counter accept");
+    has(lines, T + "proxy meta mark & 0x04000000 == 0x04000000 meta l4proto tcp tproxy ip6 to [::1]:1602 counter accept");
     before(lines, T + "proxy iifname lo meta mark & 0x10000000 == 0x10000000 meta l4proto tcp tproxy ip to :1604 counter accept",
-        T + "proxy meta mark & 0x04000000 == 0x04000000 meta l4proto tcp tproxy ip to :1602 counter", "System TProxy classification");
+        T + "proxy meta mark & 0x04000000 == 0x04000000 meta l4proto tcp tproxy ip to :1602 counter accept", "System TProxy classification");
     has(lines, T + "proxy iifname lo meta mark & 0x10000000 == 0x10000000 meta l4proto tcp tproxy ip6 to [::1]:1604 counter accept");
     has(lines, T + "mangle_output meta mark & 0x08000000 == 0x08000000 counter return", "sing-box's own traffic, whatever bits mwan3 adds");
     before(lines, T + "mangle_output meta l4proto { tcp, udp } th dport 53 return", T + "mangle_output jump priority_output_rules",
@@ -68,6 +68,24 @@ t.test("the base table captures the source interfaces, FakeIP and the TProxy inb
                 "the router's own FakeIP traffic");
     for (let absent in [ "nexroute_subnets", "nexroute_ports", "nexroute_ip_ports", "nexroute_dns_sources", "nexroute_excluded" ])
         lacks(lines, absent);
+});
+
+t.test("a failed TProxy socket or policy route cannot forward captured traffic", () => {
+    let lines = script_lines({ settings: {}, section: [
+        { ".name": "full", action: "connection", fully_routed_ips: [ "@mac:02:00:00:00:00:ab" ] }
+    ] });
+    has(lines, "add chain inet NexRouteTable capture_forward_guard { type filter hook forward priority -150; policy accept; }");
+    for (let item in [ [ "0x04000000", "", 1602 ], [ "0x10000000", "iifname lo ", 1604 ] ]) {
+        let mark = item[0];
+        let drop = T + "proxy meta mark & " + mark + " == " + mark + " counter drop";
+        for (let family in [ [ "ip", ":" ], [ "ip6", "[::1]:" ] ])
+            for (let proto in [ "tcp", "udp" ])
+                before(lines, T + "proxy " + item[1] + "meta mark & " + mark + " == " + mark +
+                    " meta l4proto " + proto + " tproxy " + family[0] + " to " + family[1] + item[2] + " counter accept",
+                    drop, "accept only on a successful transparent socket lookup");
+        has(lines, T + "capture_forward_guard ct direction original ct mark & " + mark + " == " + mark + " counter drop");
+    }
+    lacks(lines, "capture_forward_guard ct direction reply", "incoming SSH replies must not be dropped");
 });
 
 t.test("local IPv6 UDP DNS keeps its destination address through NAT", () => {
@@ -237,7 +255,7 @@ t.test("router-owned IPv6 destinations and inbound replies bypass full-device ca
             has(lines, T + "priority_rules iifname @nexroute_interfaces ether saddr { 02:00:00:00:00:ab } " +
                 family[0] + " daddr != @" + family[1] + " meta l4proto " + proto + " meta mark set 0x04000000 counter accept");
             has(lines, T + "proxy meta mark & 0x04000000 == 0x04000000 meta l4proto " + proto +
-                " tproxy " + family[0] + " to " + family[2] + "1602 counter");
+                " tproxy " + family[0] + " to " + family[2] + "1602 counter accept");
         }
 });
 

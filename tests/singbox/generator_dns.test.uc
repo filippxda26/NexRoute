@@ -291,6 +291,18 @@ t.test("whole-device Connection routes arbitrary TCP and UDP for both client add
         t.eq(rule[key], null, "whole-device capture is not restricted by " + key);
     let lower = q.route_rule_index(config, (r) => r.outbound == "direct-out" && q.has(r.domain_suffix, "example.org"));
     t.ok(lower > at, "the whole-device route precedes lower direct exceptions");
+    let guard = q.route_rule_index(config, (r) => r.protocol == "stun" && r.action == "reject");
+    t.ok(guard > lower, "explicit routes retain priority over the unmatched STUN guard");
+    let reject = config.route.rules[guard];
+    t.eq(reject.inbound, [ "tproxy-in", "tproxy6-in" ]);
+    t.eq(reject.outbound, null);
+    t.eq(reject.port, null);
+    let ordinary = build({ settings: { ...DNS }, section: [
+        { ".name": "ordinary", action: "connection", destinations: "example.org",
+            outbound_jsons: [ "{\"type\":\"direct\"}" ] }
+    ] });
+    t.eq(q.route_rule(ordinary, (r) => r.protocol == "stun" && r.action == "reject"), null,
+        "do not add the unmatched STUN guard without a whole-device connection");
 });
 
 t.test("explicit section FakeIP synthesizes AAAA only after real IPv6 is found", () => {

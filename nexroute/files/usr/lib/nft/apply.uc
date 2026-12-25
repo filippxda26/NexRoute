@@ -223,7 +223,17 @@ function add_base(settings, excluded_router, excluded, native_dns, native_transp
     for (let family in [ 4, 6 ])
         for (let proto in [ "tcp", "udp" ])
             add_rule("proxy", [ ...marked(FAKEIP_MARK), "meta", "l4proto", proto,
-                "tproxy", family == 6 ? "ip6" : "ip", "to", tproxy_target(family, TPROXY_PORT), "counter" ]);
+                "tproxy", family == 6 ? "ip6" : "ip", "to", tproxy_target(family, TPROXY_PORT), "counter", "accept" ]);
+    // TProxy is non-terminal and a failed socket lookup skips the remaining
+    // statements in its rule. Captured traffic must never fall through on failure.
+    for (let mark in [ FAKEIP_MARK, ROUTER_MARK ])
+        add_rule("proxy", [ ...marked(mark), "counter", "drop" ]);
+
+    // If a policy route disappears, a flow already assigned to TProxy must
+    // not be forwarded to WAN (or installed in a forwarding flowtable).
+    add_chain("capture_forward_guard", "{ type filter hook forward priority -150; policy accept; }");
+    for (let mark in [ FAKEIP_MARK, ROUTER_MARK ])
+        add_rule("capture_forward_guard", [ "ct", "direction", "original", "ct", "mark", "&", mark, "==", mark, "counter", "drop" ]);
 
     add_held_flow_rule("mangle_output", ROUTER_MARK);
     if (excluded_router)
