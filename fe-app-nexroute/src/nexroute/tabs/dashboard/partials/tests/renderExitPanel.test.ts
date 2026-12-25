@@ -114,7 +114,7 @@ describe('describeCountry', () => {
 });
 
 describe('renderExitPanel', () => {
-  it('shows each family, the country and a lookup link, and copies an address', async () => {
+  it('shows only IPv4 when IPv6 does not answer, and copies an address', async () => {
     const { panel, onCopy, onRefresh } = await render(
       { loading: false, report },
       '🇳🇱 Amsterdam',
@@ -126,15 +126,14 @@ describe('renderExitPanel', () => {
     const facts = byClass(panel, 'fkp_dashboard-page__exit-panel__facts')[0];
     expect(findAll(facts, (node) => node.type === 'dt').map(text)).toEqual([
       'IPv4',
-      'IPv6',
       'Country',
     ]);
     expect(
       byClass(panel, 'fkp_dashboard-page__exit-panel__address').map(text),
     ).toEqual(['203.0.113.7']);
-    const missing = byClass(panel, 'fkp_dashboard-page__exit-panel__missing');
-    expect(missing.map(text)).toEqual(['no answer']);
-    expect(missing[0].attrs.title).toBe('connection refused');
+    expect(
+      byClass(panel, 'fkp_dashboard-page__exit-panel__missing'),
+    ).toHaveLength(0);
     expect(
       text(byClass(panel, 'fkp_dashboard-page__exit-panel__country')[0]),
     ).toBe('🇳🇱Netherlands');
@@ -169,6 +168,11 @@ describe('renderExitPanel', () => {
       },
     });
 
+    expect(findAll(panel, (node) => node.type === 'dt').map(text)).toEqual([
+      'IPv4',
+      'IPv6',
+      'Country',
+    ]);
     const rows = findAll(panel, (node) => node.type === 'dd');
     const country = rows[rows.length - 1];
     expect(text(country)).toBe('🇳🇱NetherlandsIPv6:🇩🇪Germany');
@@ -184,6 +188,10 @@ describe('renderExitPanel', () => {
       },
     });
 
+    expect(findAll(panel, (node) => node.type === 'dt').map(text)).toEqual([
+      'IPv6',
+      'Country',
+    ]);
     expect(
       text(byClass(panel, 'fkp_dashboard-page__exit-panel__country')[0]),
     ).toBe('🇩🇪Germany');
@@ -208,6 +216,22 @@ describe('renderExitPanel', () => {
     expect(
       byClass(again.panel, 'fkp_dashboard-page__exit-panel__facts--stale'),
     ).toHaveLength(1);
+  });
+
+  it('shows a single error instead of empty rows when both families fail', async () => {
+    const { panel } = await render({
+      loading: false,
+      report: {
+        outbound: 'main-1-out',
+        ipv4: { error: 'Timeout' },
+        ipv6: { error: 'connection refused' },
+      },
+    });
+
+    expect(findAll(panel, (node) => node.type === 'dt')).toHaveLength(0);
+    expect(
+      text(byClass(panel, 'fkp_dashboard-page__exit-panel__status--error')[0]),
+    ).toBe('No answer: Timeout; connection refused');
   });
 
   it('says why no family answered', async () => {

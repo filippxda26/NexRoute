@@ -5196,37 +5196,29 @@ function renderCountry(code) {
 }
 function renderAddressRow(label, family, onCopy) {
   const address = family.address;
+  if (!address) {
+    return [];
+  }
   return [
     textE("dt", {}, label),
-    textE(
-      "dd",
-      {},
-      address ? [
-        textE(
-          "span",
-          { class: "fkp_dashboard-page__exit-panel__address" },
-          address
-        ),
-        textE(
-          "button",
-          {
-            type: "button",
-            class: "btn fkp_dashboard-page__exit-panel__icon-button",
-            title: _("Copy address"),
-            "aria-label": _("Copy address"),
-            click: () => onCopy(address)
-          },
-          renderCopyIcon24()
-        )
-      ] : textE(
+    textE("dd", {}, [
+      textE(
         "span",
+        { class: "fkp_dashboard-page__exit-panel__address" },
+        address
+      ),
+      textE(
+        "button",
         {
-          class: "fkp_dashboard-page__exit-panel__missing",
-          title: family.error || void 0
+          type: "button",
+          class: "btn fkp_dashboard-page__exit-panel__icon-button",
+          title: _("Copy address"),
+          "aria-label": _("Copy address"),
+          click: () => onCopy(address)
         },
-        _("no answer")
+        renderCopyIcon24()
       )
-    )
+    ])
   ];
 }
 function renderCountryRow(report2) {
@@ -5253,6 +5245,14 @@ function renderCountryRow(report2) {
 }
 function renderReport(report2, stale, onCopy) {
   const lookupAddress = report2.ipv4.address || report2.ipv6.address;
+  if (!lookupAddress) {
+    return [
+      renderStatus({
+        loading: stale,
+        error: [report2.ipv4.error, report2.ipv6.error].filter(Boolean).join("; ") || _("no answer")
+      })
+    ];
+  }
   return [
     textE(
       "dl",
@@ -13589,13 +13589,28 @@ function presentDualStackTraffic(dual) {
     ({ section: section2 }) => section2 === dual.displaySection
   );
   if (dual.displaySection) {
+    let hasExit = false;
     for (const family of families) {
       const label = family === "ipv4" ? "IPv4" : "IPv6";
       const direct = familyAddress(dual.direct?.[family]?.address, family);
       const exit = familyAddress(shown2?.result?.[family]?.address, family);
+      if (!exit) {
+        continue;
+      }
+      hasExit = true;
       const key = _('Exit via "%s"').format(dual.displaySection) + " (" + label + ")";
       items.push({
-        ...!exit ? finding("warning", key, _("not checked: no answer")) : exit === direct ? finding("warning", key, _("%s, the same as direct").format(exit)) : finding("success", key, exit),
+        ...exit === direct ? finding("warning", key, _("%s, the same as direct").format(exit)) : finding("success", key, exit),
+        layout: "section-exit"
+      });
+    }
+    if (!hasExit) {
+      items.push({
+        ...finding(
+          "warning",
+          _('Exit via "%s"').format(dual.displaySection),
+          _("not checked: no answer")
+        ),
         layout: "section-exit"
       });
     }
