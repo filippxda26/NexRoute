@@ -8,7 +8,6 @@ let connections = require("config.connections");
 let singbox_constants = require("singbox.constants");
 let nft_state = require("nft.state");
 let nft_sections = require("nft.sections");
-let full_udp = require("config.full_device_udp");
 
 const CONFIG_NAME = "nexroute";
 const TABLE = constants.NFT_TABLE_NAME;
@@ -43,9 +42,7 @@ const LOCAL4_RANGES = [
     "0.0.0.0/8", "10.0.0.0/8", "127.0.0.0/8", "169.254.0.0/16", "172.16.0.0/12", "192.0.0.0/24", "192.0.2.0/24",
     "192.88.99.0/24", "192.168.0.0/16", "198.51.100.0/24", "203.0.113.0/24", "224.0.0.0/4", "240.0.0.0-255.255.255.255"
 ];
-// The NAT64 well-known prefix represents IPv4 destinations, including Internet hosts.
-// Do not exempt it from the section rules (RFC 6052).
-const LOCAL6_RANGES = [ "::/128", "::1/128", "100::/64", "2001:db8::/32", "fc00::/7", "fe80::/10", "ff00::/8" ];
+const LOCAL6_RANGES = [ "::/128", "::1/128", "64:ff9b::/96", "100::/64", "2001:db8::/32", "fc00::/7", "fe80::/10", "ff00::/8" ];
 
 let paths = {
     rt_tables: "/etc/iproute2/rt_tables"
@@ -128,23 +125,16 @@ function add_held_flow_rule(chain, mark) {
 
 // While sing-box rebinds its listeners its traffic is dropped, not sent direct: a forwarded
 // packet would be offloaded past this table for good.
-function pause_commands() {
-    let chain = [ "inet", TABLE, PAUSE_CHAIN ];
-    return [
-        [ "add", "rule", ...chain, ...marked(FAKEIP_MARK), "counter", "drop" ],
-        [ "add", "rule", ...chain, ...marked(ROUTER_MARK), "counter", "drop" ],
-        [ "add", "rule", ...chain, "counter", "accept" ]
-    ];
-}
-
 function capture_command(active) {
-    let commands = [ [ "flush", "chain", "inet", TABLE, PAUSE_CHAIN ] ];
+    let chain = [ "inet", TABLE, PAUSE_CHAIN ];
+    let commands = [ [ "flush", "chain", ...chain ] ];
     if (!active)
-        push(commands, ...pause_commands());
+        push(commands, [ "add", "rule", ...chain, ...marked(FAKEIP_MARK), "counter", "drop" ],
+            [ "add", "rule", ...chain, ...marked(ROUTER_MARK), "counter", "drop" ], [ "add", "rule", ...chain, "counter", "accept" ]);
     return [ "nft", join("; ", map(commands, (command) => join(" ", command))) ];
 }
 
-function add_base(settings, excluded_router, excluded, native_dns, native_transport, udp_devices) {
+function add_base(settings, excluded_router, excluded, native_dns, native_transport) {
     let system_tproxy_port = singbox_constants.SYSTEM_TPROXY_INBOUND_PORT;
 
     nft([ "add", "table", "inet", TABLE ]);
@@ -206,10 +196,6 @@ function add_base(settings, excluded_router, excluded, native_dns, native_transp
     add_rule("mangle", [ "iifname", "@" + INTERFACES, "meta", "l4proto", "{ tcp, udp }", "th", "dport", "53", "return" ]);
     add_rule("mangle", [ "iifname", "@" + INTERFACES, "ip", "daddr", "@" + LOCAL4, "return" ]);
     add_rule("mangle", [ "iifname", "@" + INTERFACES, "ip6", "daddr", "@" + LOCAL6, "return" ]);
-    // A provider-assigned global IPv6 can belong to the router itself.
-    // Leave local services to the input firewall, not the transparent proxy.
-    // Do not match the packet mark: the TProxy table has a local ::/0 route.
-    add_rule("mangle", [ "iifname", "@" + INTERFACES, "meta", "nfproto", "ipv6", "fib", "daddr", "type", "local", "return" ]);
     // Keep an existing flow on the direct path even after the DNS TTL expires.
     // The mask excludes flows held by either sing-box inbound.
     if (native_transport)
@@ -228,32 +214,10 @@ function add_base(settings, excluded_router, excluded, native_dns, native_transp
         for (let proto in [ "tcp", "udp" ])
             add_rule("proxy", [ "iifname", "lo", ...marked(ROUTER_MARK), "meta", "l4proto", proto,
                 "tproxy", family == 6 ? "ip6" : "ip", "to", tproxy_target(family, system_tproxy_port), "counter", "accept" ]);
-    // All captured UDP from these MACs uses an identity-preserving inbound.
-    // The packet was already classified by the normal priority rules; this
-    // neither captures explicit bypasses nor changes the reply/SSH handling.
-    for (let device in udp_devices) {
-        let identity = [ "iifname", "@" + INTERFACES, "ether", "saddr", device.mac,
-            ...marked(FAKEIP_MARK), "meta", "l4proto", "udp" ];
-        add_rule("proxy", [ ...identity, "tproxy", "ip", "to", "127.0.0.1:" + device.port, "counter", "accept" ]);
-        add_rule("proxy", [ ...identity, "tproxy", "ip6", "to", tproxy_target(6, device.port), "counter", "accept" ]);
-        // A missing dedicated socket must not fall through to the generic
-        // inbound, which cannot reliably recover the device's MAC.
-        add_rule("proxy", [ ...identity, "counter", "drop" ]);
-    }
     for (let family in [ 4, 6 ])
         for (let proto in [ "tcp", "udp" ])
             add_rule("proxy", [ ...marked(FAKEIP_MARK), "meta", "l4proto", proto,
-                "tproxy", family == 6 ? "ip6" : "ip", "to", tproxy_target(family, TPROXY_PORT), "counter", "accept" ]);
-    // TProxy is non-terminal and a failed socket lookup skips the remaining
-    // statements in its rule. Captured traffic must never fall through on failure.
-    for (let mark in [ FAKEIP_MARK, ROUTER_MARK ])
-        add_rule("proxy", [ ...marked(mark), "counter", "drop" ]);
-
-    // If a policy route disappears, a flow already assigned to TProxy must
-    // not be forwarded to WAN (or installed in a forwarding flowtable).
-    add_chain("capture_forward_guard", "{ type filter hook forward priority -150; policy accept; }");
-    for (let mark in [ FAKEIP_MARK, ROUTER_MARK ])
-        add_rule("capture_forward_guard", [ "ct", "direction", "original", "ct", "mark", "&", mark, "==", mark, "counter", "drop" ]);
+                "tproxy", family == 6 ? "ip6" : "ip", "to", tproxy_target(family, TPROXY_PORT), "counter" ]);
 
     add_held_flow_rule("mangle_output", ROUTER_MARK);
     if (excluded_router)
@@ -465,7 +429,7 @@ function build() {
     lines = [];
     skipped = [];
     let native_transport = length(filter(planned.sections, (entry) => entry.matchers.dynamic_direct)) > 0;
-    add_base(settings, excluded.router, excluded, native_dns, native_transport, full_udp.plan(sections));
+    add_base(settings, excluded.router, excluded, native_dns, native_transport);
     for (let entry in planned.sections)
         add_section_rules(entry.matchers);
     add_fakeip_output();
@@ -579,16 +543,11 @@ function refusal(result) {
     return first == null ? "no output" : substr(first, 0, 200);
 }
 
-function apply(built, paused) {
+function apply(built) {
     for (let message in built.skipped)
         exec.log("warn", message);
     ensure_tproxy_routing();
-    let script = join("\n", reset_lines(built.kept)) + "\n" + built.script;
-    // Install the new port-to-MAC map with capture paused in the same
-    // transaction when the core still has the old map.
-    if (paused)
-        script += join("\n", map(pause_commands(), (command) => join(" ", command))) + "\n";
-    let result = exec.feed([ "nft", "-f", "-" ], script);
+    let result = exec.feed([ "nft", "-f", "-" ], join("\n", reset_lines(built.kept)) + "\n" + built.script);
     if (result.status != 0)
         die("nft refused the ruleset: " + refusal(result));
 }

@@ -10,9 +10,7 @@ let runtime_tailscale = require("singbox.tailscale");
 let subscription_headers_module = require("singbox.subscription_headers");
 let runtime_urltest = require("singbox.urltest");
 let connections = require("config.connections");
-let full_udp = require("config.full_device_udp");
 let runtime_settings_cache = null;
-let udp_devices = [];
 
 let as_string = common.as_string;
 let strip_internal_fields = common.strip_internal_fields;
@@ -179,12 +177,8 @@ function single_or_array(values) {
     return length(values) == 1 ? values[0] : values;
 }
 
-function generic_client_tproxy_inbounds() {
-    return [ runtime_constants.TPROXY_INBOUND_TAG, runtime_constants.TPROXY_INBOUND6_TAG ];
-}
-
 function client_tproxy_inbound_matcher() {
-    return [ ...generic_client_tproxy_inbounds(), ...full_udp.tags(udp_devices) ];
+    return [ runtime_constants.TPROXY_INBOUND_TAG, runtime_constants.TPROXY_INBOUND6_TAG ];
 }
 
 function system_tproxy_inbound_matcher() {
@@ -221,19 +215,11 @@ function device_matcher_variants(section, key, dns) {
             inbound: dns ? source_dns_inbound_matcher() : client_tproxy_inbound_matcher(),
             source_ip_cidr: single_or_array(devices.ips)
         });
-    if (length(devices.macs) > 0) {
+    if (length(devices.macs) > 0)
         push(result, {
-            inbound: dns ? source_dns_inbound_matcher() : generic_client_tproxy_inbounds(),
+            inbound: dns ? source_dns_inbound_matcher() : client_tproxy_inbound_matcher(),
             source_mac_address: single_or_array(devices.macs)
         });
-        if (!dns) {
-            // The dedicated UDP tag is authoritative for the MAC; do not
-            // depend on (or override it with) the core's neighbor cache.
-            let tags = full_udp.tags(filter(udp_devices, (device) => index(devices.macs, device.mac) >= 0));
-            if (length(tags) > 0)
-                push(result, { inbound: tags });
-        }
-    }
     if (devices.system)
         push(result, { inbound: dns ? system_dns_inbound_matcher() : system_tproxy_inbound_matcher() });
     return result;
@@ -302,18 +288,7 @@ function base_config(settings, service_address) {
         { type: "direct", tag: runtime_constants.SYSTEM_DNS_INBOUND_TAG, listen: runtime_constants.SYSTEM_DNS_INBOUND_ADDRESS, listen_port: runtime_constants.SYSTEM_DNS_INBOUND_PORT }
     ];
 
-    for (let device in udp_devices)
-        for (let i in [ 0, 1 ])
-            push(inbounds, {
-                type: "tproxy", tag: device.tags[i], network: "udp",
-                listen: i == 0 ? "127.0.0.1" : runtime_constants.TPROXY_INBOUND6_ADDRESS,
-                listen_port: device.port, udp_fragment: true
-            });
-
-    let runtime_context = {
-        default_domain_resolver: runtime_dns.default_domain_resolver(settings),
-        client_udp_inbounds: full_udp.tags(udp_devices)
-    };
+    let runtime_context = { default_domain_resolver: runtime_dns.default_domain_resolver(settings) };
 
     return {
         log: {
@@ -2024,9 +1999,7 @@ function build(context) {
     runtime_settings_cache = null;
     let settings = runtime_settings();
 
-    let enabled = enabled_sections();
-    udp_devices = full_udp.plan(enabled);
-    let sections = runtime_sections(enabled);
+    let sections = runtime_sections(enabled_sections());
     let servers = enabled_servers();
     if (length(sections) == 0 && length(servers) == 0)
         runtime_generate_unsupported("no usable sections or servers");
@@ -2071,11 +2044,6 @@ function build(context) {
     add_source_aware_dns_fallback(config);
     add_tunnel_dns_rules(config);
     add_server_routes(config, servers, sections);
-    // Only the dedicated inbounds are fail-closed if their configured
-    // connection no longer has a usable route. Normal STUN/TURN remains
-    // routed through its selected outbound, not rejected by protocol.
-    if (length(udp_devices) > 0)
-        push(config.route.rules, { inbound: full_udp.tags(udp_devices), action: "reject" });
     add_service_mixed_proxy(config, settings);
     if (bool_option(settings, "connection_quality_logs", false))
         config.dns.rules = [ ...runtime_dns.quality_rules(config.dns.servers), ...config.dns.rules ];

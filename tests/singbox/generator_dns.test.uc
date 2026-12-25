@@ -274,64 +274,6 @@ t.test("MAC devices keep source constraints in DNS and route rules", () => {
     t.ok(q.dns_rule(config, (r) => q.has(r.source_mac_address, "02:00:00:00:00:12")) != null);
 });
 
-t.test("whole-device Connection routes arbitrary TCP and UDP for both client address families", () => {
-    let mac = "02:00:00:00:00:ab";
-    let config = build({ settings: { ...DNS }, section: [
-        { ".name": "protected", enabled: "1", action: "connection",
-            fully_routed_ips: [ "@mac:" + mac ],
-            outbound_jsons: [ "{\"type\":\"socks\",\"server\":\"198.51.100.10\",\"server_port\":1080}" ] },
-        { ".name": "lower", enabled: "1", action: "bypass", destinations: "example.org" }
-    ] });
-    let at = q.route_rule_index(config, (r) => r.outbound == "protected" && q.has(r.source_mac_address, mac));
-    t.ok(at >= 0);
-    let rule = config.route.rules[at];
-    t.eq(rule.action, "route");
-    t.ok(q.has(rule.inbound, "tproxy-in") && q.has(rule.inbound, "tproxy6-in"));
-    for (let key in [ "protocol", "network", "port", "port_range", "domain", "domain_suffix", "ip_cidr", "ip_version" ])
-        t.eq(rule[key], null, "whole-device capture is not restricted by " + key);
-    let lower = q.route_rule_index(config, (r) => r.outbound == "direct-out" && q.has(r.domain_suffix, "example.org"));
-    t.ok(lower > at, "the whole-device route precedes lower direct exceptions");
-});
-
-t.test("whole-device UDP routes use the kernel MAC identity even without a neighbor record", () => {
-    let first = "02:00:00:00:00:ab";
-    let second = "02:00:00:00:00:ac";
-    let tags = (mac) => [ "nexroute-full-udp-" + join("", split(mac, ":")) + "-4",
-        "nexroute-full-udp-" + join("", split(mac, ":")) + "-6" ];
-    let outbound = "{\"type\":\"socks\",\"server\":\"198.51.100.10\",\"server_port\":1080}";
-    let data = { settings: { ...DNS }, section: [
-        { ".name": "exception", action: "bypass", destinations: "example.org", source_ip_cidr: [ "@mac:" + first ] },
-        { ".name": "second", action: "connection", fully_routed_ips: [ "@mac:" + second ], outbound_jsons: [ outbound ] },
-        { ".name": "first", action: "connection", fully_routed_ips: [ "@mac:" + first ], outbound_jsons: [ outbound ] }
-    ] };
-    let config = build(data);
-    for (let entry in [ [ first, "first", 16200 ], [ second, "second", 16201 ] ]) {
-        let identity = tags(entry[0]);
-        for (let i in [ 0, 1 ]) {
-            let inbound = q.inbound(config, identity[i]);
-            t.eq([ inbound.network, inbound.listen_port, inbound.listen ],
-                [ "udp", entry[2], i == 0 ? "127.0.0.1" : "::1" ]);
-        }
-        let route = q.route_rule_index(config, (r) => r.outbound == entry[1] &&
-            q.has(r.inbound, identity[0]) && q.has(r.inbound, identity[1]) && r.source_mac_address == null);
-        t.ok(route >= 0, "identity is sufficient even with no neighbor record");
-        let rule = config.route.rules[route];
-        t.eq([ rule.protocol, rule.port, rule.source_ip_cidr ], [ null, null, null ], "STUN/TURN and other UDP use the connection");
-        let guard = q.route_rule_index(config, (r) => r.action == "reject" && q.has(r.inbound, identity[0]));
-        t.ok(guard > route, "normal UDP routes before the scoped fail-closed fallback");
-        t.ok(q.route_rule(config, (r) => r.action == "sniff" && q.has(r.inbound, identity[1])) != null);
-    }
-    let exception = q.route_rule_index(config, (r) => r.outbound == "direct-out" && q.has(r.domain_suffix, "example.org") &&
-        q.has(r.inbound, tags(first)[0]) && r.source_mac_address == null);
-    t.ok(exception >= 0 && exception < q.route_rule_index(config, (r) => r.outbound == "first" && q.has(r.inbound, tags(first)[0])),
-        "explicit higher sections keep their priority for the same MAC");
-    t.eq(q.route_rule(config, (r) => r.action == "reject" && r.protocol == "stun"), null, "no blanket STUN rejection");
-    let ordinary = build({ settings: { ...DNS }, section: [
-        { ".name": "ordinary", action: "connection", destinations: "example.org", outbound_jsons: [ outbound ] }
-    ] });
-    t.eq(q.inbound(ordinary, tags(first)[0]), null, "no extra inbound when no full MAC is selected");
-});
-
 t.test("explicit section FakeIP synthesizes AAAA only after real IPv6 is found", () => {
     let source = "192.168.1.20/32";
     let config = build({

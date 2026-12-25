@@ -11,13 +11,12 @@ function as_string(value) {
     return value == null ? "" : "" + value;
 }
 
-function tproxy_inbounds(extra) {
+function tproxy_inbounds() {
     return [
         runtime_constants.TPROXY_INBOUND_TAG,
         runtime_constants.TPROXY_INBOUND6_TAG,
         runtime_constants.SYSTEM_TPROXY_INBOUND_TAG,
-        runtime_constants.SYSTEM_TPROXY_INBOUND6_TAG,
-        ...(type(extra) == "array" ? extra : [])
+        runtime_constants.SYSTEM_TPROXY_INBOUND6_TAG
     ];
 }
 
@@ -25,8 +24,7 @@ function tproxy_inbounds(extra) {
 // past every other route (a host route, policy routing, mwan3). default_mark keeps them out of the capture.
 function config(settings, runtime) {
     let output_network_interface = option(settings, "output_network_interface", "");
-    let extra = runtime?.client_udp_inbounds;
-    let sniff_inbounds = tproxy_inbounds(extra);
+    let sniff_inbounds = tproxy_inbounds();
     push(sniff_inbounds, runtime_constants.DNS_INBOUND_TAG, runtime_constants.SOURCE_DNS_INBOUND_TAG, runtime_constants.SYSTEM_DNS_INBOUND_TAG);
     let result = {
         rules: [
@@ -48,9 +46,9 @@ function config(settings, runtime) {
     if (output_network_interface != "")
         result.default_interface = output_network_interface;
     if (bool_option(settings, "disable_quic", false))
-        push(result.rules, { action: "reject", inbound: tproxy_inbounds(extra), protocol: "quic" });
+        push(result.rules, { action: "reject", inbound: tproxy_inbounds(), protocol: "quic" });
     if (bool_option(settings, "bittorrent_direct", false))
-        push(result.rules, { action: "route", inbound: tproxy_inbounds(extra), protocol: "bittorrent", outbound: runtime_constants.DIRECT_OUTBOUND_TAG });
+        push(result.rules, { action: "route", inbound: tproxy_inbounds(), protocol: "bittorrent", outbound: runtime_constants.DIRECT_OUTBOUND_TAG });
 
     return result;
 }
