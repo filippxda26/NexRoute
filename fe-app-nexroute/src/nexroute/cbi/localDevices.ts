@@ -36,6 +36,27 @@ export function normalizeDeviceSelectors(values: unknown): string[] {
   return [...new Set(normalizeOptionValues(values).map(normalizeDeviceSelector))];
 }
 
+// Labels are presentation only: UCI and device matching retain the canonical key.
+export function deviceMacLabel(
+  value: string,
+  choices?: Record<string, unknown>,
+): string | undefined {
+  const selector = normalizeDeviceSelector(value);
+  if (!isMacDeviceValue(selector)) {
+    return undefined;
+  }
+  const label = choices?.[selector];
+  return typeof label === 'string' ? label : selector.slice(5).toUpperCase();
+}
+
+const LocalDeviceDynamicList = ui.DynamicList.extend({
+  addItem(dl: HTMLElement, value: string, text?: unknown, flash?: boolean) {
+    const selector = normalizeDeviceSelector(value);
+    const label = deviceMacLabel(selector, this.choices) ?? text;
+    ui.DynamicList.prototype.addItem.call(this, dl, selector, label, flash);
+  },
+});
+
 export interface LocalDevices {
   choices: Record<string, string>;
   order: string[];
@@ -266,8 +287,8 @@ export function buildLocalDevices(
     const value = '@mac:' + mac;
     if (isMacDeviceValue(value) && !macChoices[value]) {
       macChoices[value] = names[ip]
-        ? '%s (MAC %s)'.format(names[ip], mac)
-        : mac;
+        ? '%s (MAC %s)'.format(names[ip], mac.toUpperCase())
+        : mac.toUpperCase();
     }
   });
 
@@ -359,7 +380,7 @@ export function createLocalDeviceDynamicListWidget(
   ).then((initialDevices) => {
     const devices = localDevicesCache || initialDevices;
     const picker = localDevicePickerOptions(devices, macOnly);
-    const widget = new ui.DynamicList(values, picker.choices, {
+    const widget = new LocalDeviceDynamicList(values, picker.choices, {
       id: option.cbid(section_id),
       sort: picker.order,
       optional: option.optional || option.rmempty,
@@ -393,6 +414,7 @@ export function createLocalDeviceDynamicListWidget(
           widget.clearChoices();
           const picker = localDevicePickerOptions(loadedDevices, macOnly);
           widget.addChoices(picker.order, picker.choices);
+          widget.choices = picker.choices;
           choicesLoaded = true;
         })
         .finally(() => {

@@ -13154,6 +13154,21 @@ function normalizeDeviceSelector(value) {
 function normalizeDeviceSelectors(values) {
   return [...new Set(normalizeOptionValues(values).map(normalizeDeviceSelector))];
 }
+function deviceMacLabel(value, choices) {
+  const selector = normalizeDeviceSelector(value);
+  if (!isMacDeviceValue(selector)) {
+    return void 0;
+  }
+  const label = choices?.[selector];
+  return typeof label === "string" ? label : selector.slice(5).toUpperCase();
+}
+var LocalDeviceDynamicList = ui.DynamicList.extend({
+  addItem(dl, value, text8, flash) {
+    const selector = normalizeDeviceSelector(value);
+    const label = deviceMacLabel(selector, this.choices) ?? text8;
+    ui.DynamicList.prototype.addItem.call(this, dl, selector, label, flash);
+  }
+});
 var NO_LOCAL_DEVICES = {
   choices: {},
   order: [],
@@ -13303,7 +13318,7 @@ function buildLocalDevices(hostHints, dhcpLeases, networkInterfaces, staticHosts
     const mac = offered[ip].toLowerCase();
     const value = "@mac:" + mac;
     if (isMacDeviceValue(value) && !macChoices[value]) {
-      macChoices[value] = names[ip] ? "%s (MAC %s)".format(names[ip], mac) : mac;
+      macChoices[value] = names[ip] ? "%s (MAC %s)".format(names[ip], mac.toUpperCase()) : mac.toUpperCase();
     }
   });
   return {
@@ -13364,7 +13379,7 @@ function createLocalDeviceDynamicListWidget(option2, section_id, cfgvalue, macOn
   return (shouldResolveExistingLabels ? loadLocalDevices() : Promise.resolve(NO_LOCAL_DEVICES)).then((initialDevices) => {
     const devices = localDevicesCache || initialDevices;
     const picker = localDevicePickerOptions(devices, macOnly);
-    const widget = new ui.DynamicList(values, picker.choices, {
+    const widget = new LocalDeviceDynamicList(values, picker.choices, {
       id: option2.cbid(section_id),
       sort: picker.order,
       optional: option2.optional || option2.rmempty,
@@ -13395,6 +13410,7 @@ function createLocalDeviceDynamicListWidget(option2, section_id, cfgvalue, macOn
         widget.clearChoices();
         const picker2 = localDevicePickerOptions(loadedDevices, macOnly);
         widget.addChoices(picker2.order, picker2.choices);
+        widget.choices = picker2.choices;
         choicesLoaded = true;
       }).finally(() => {
         choicesLoading = false;
