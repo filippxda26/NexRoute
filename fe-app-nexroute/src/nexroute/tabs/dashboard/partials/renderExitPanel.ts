@@ -69,40 +69,30 @@ function renderAddressRow(
   onCopy: (address: string) => void,
 ) {
   const address = family.address;
+  if (!address) {
+    return [];
+  }
 
   return [
     E('dt', {}, label),
-    E(
-      'dd',
-      {},
-      address
-        ? [
-            E(
-              'span',
-              { class: 'fkp_dashboard-page__exit-panel__address' },
-              address,
-            ),
-            E(
-              'button',
-              {
-                type: 'button',
-                class: 'btn fkp_dashboard-page__exit-panel__icon-button',
-                title: _('Copy address'),
-                'aria-label': _('Copy address'),
-                click: () => onCopy(address),
-              },
-              renderCopyIcon24(),
-            ),
-          ]
-        : E(
-            'span',
-            {
-              class: 'fkp_dashboard-page__exit-panel__missing',
-              title: family.error || undefined,
-            },
-            _('no answer'),
-          ),
-    ),
+    E('dd', {}, [
+      E(
+        'span',
+        { class: 'fkp_dashboard-page__exit-panel__address' },
+        address,
+      ),
+      E(
+        'button',
+        {
+          type: 'button',
+          class: 'btn fkp_dashboard-page__exit-panel__icon-button',
+          title: _('Copy address'),
+          'aria-label': _('Copy address'),
+          click: () => onCopy(address),
+        },
+        renderCopyIcon24(),
+      ),
+    ]),
   ];
 }
 
@@ -145,6 +135,16 @@ function renderReport(
   onCopy: (address: string) => void,
 ) {
   const lookupAddress = report.ipv4.address || report.ipv6.address;
+  if (!lookupAddress) {
+    return [
+      renderStatus({
+        loading: stale,
+        error:
+          [report.ipv4.error, report.ipv6.error].filter(Boolean).join('; ') ||
+          _('no answer'),
+      }),
+    ];
+  }
 
   return [
     E(

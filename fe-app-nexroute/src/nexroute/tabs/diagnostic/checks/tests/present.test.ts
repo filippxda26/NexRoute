@@ -606,6 +606,61 @@ describe('the traffic check', () => {
     );
   });
 
+  it('hides unanswered reference families without hiding device warnings', () => {
+    const reference = (ipv4: string, ipv6: string) =>
+      presentDualStackTraffic({
+        direct: {
+          outbound: 'direct-out',
+          ipv4: { address: '203.0.113.10' },
+          ipv6: { address: '2001:db8::10' },
+        },
+        exits: [
+          {
+            section: 'Main',
+            result: {
+              outbound: 'Main',
+              ipv4: { address: ipv4 },
+              ipv6: { address: ipv6 },
+            },
+          },
+        ],
+        displaySection: 'Main',
+        sectionsComplete: true,
+        browser: { ipv4: '198.51.100.20', ipv6: '' },
+      });
+    const sectionRows = (ipv4: string, ipv6: string) =>
+      reference(ipv4, ipv6).filter((item) => item.layout === 'section-exit');
+    expect(sectionRows('198.51.100.20', '')).toEqual([
+      {
+        state: 'success',
+        key: 'Exit via "Main" (IPv4)',
+        value: '198.51.100.20',
+        layout: 'section-exit',
+      },
+    ]);
+    expect(sectionRows('', '2001:db8::20')).toEqual([
+      {
+        state: 'success',
+        key: 'Exit via "Main" (IPv6)',
+        value: '2001:db8::20',
+        layout: 'section-exit',
+      },
+    ]);
+    expect(sectionRows('', '')).toEqual([
+      {
+        state: 'warning',
+        key: 'Exit via "Main"',
+        value: 'not checked: no answer',
+        layout: 'section-exit',
+      },
+    ]);
+    expect(
+      reference('198.51.100.20', '').find(
+        (item) => item.key === 'This device (IPv6)',
+      ),
+    ).toMatchObject({ state: 'warning' });
+  });
+
   it('warns when a family uses the same exit as direct', () => {
     const items = presentDualStackTraffic({
       direct: {

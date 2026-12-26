@@ -171,20 +171,33 @@ export function presentDualStackTraffic(
   const shown = dual.exits.find(
     ({ section }) => section === dual.displaySection,
   );
-  // Place the two reference exits together, before the device findings.
+  // Reference exits show only answered families. A complete failure still warns.
   if (dual.displaySection) {
+    let hasExit = false;
     for (const family of families) {
       const label = family === 'ipv4' ? 'IPv4' : 'IPv6';
       const direct = familyAddress(dual.direct?.[family]?.address, family);
       const exit = familyAddress(shown?.result?.[family]?.address, family);
+      if (!exit) {
+        continue;
+      }
+      hasExit = true;
       const key =
         _('Exit via "%s"').format(dual.displaySection) + ' (' + label + ')';
       items.push({
-        ...(!exit
-          ? finding('warning', key, _('not checked: no answer'))
-          : exit === direct
-            ? finding('warning', key, _('%s, the same as direct').format(exit))
-            : finding('success', key, exit)),
+        ...(exit === direct
+          ? finding('warning', key, _('%s, the same as direct').format(exit))
+          : finding('success', key, exit)),
+        layout: 'section-exit',
+      });
+    }
+    if (!hasExit) {
+      items.push({
+        ...finding(
+          'warning',
+          _('Exit via "%s"').format(dual.displaySection),
+          _('not checked: no answer'),
+        ),
         layout: 'section-exit',
       });
     }
