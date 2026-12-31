@@ -46,7 +46,10 @@ BUILD_DIR="${BUILD_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/nexroute/build}"
 SDK_CACHE_DIR="${SDK_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/nexroute/openwrt-sdk}"
 SDK_DIR="${SDK_DIR:-$SDK_CACHE_DIR/extracted}"
 IPK_SDK_URL="${IPK_SDK_URL:-https://downloads.openwrt.org/releases/24.10.6/targets/x86/64/openwrt-sdk-24.10.6-x86-64_gcc-13.3.0_musl.Linux-x86_64.tar.zst}"
-APK_SDK_URL="${APK_SDK_URL:-https://downloads.openwrt.org/releases/25.12.5/targets/x86/64/openwrt-sdk-25.12.5-x86-64_gcc-14.3.0_musl.Linux-x86_64.tar.zst}"
+# APK packaging only needs the release-matched host apk, not a cross-compiler.
+# ImageBuilder ships it to install APK packages; keep APK_SDK_URL as the override
+# and the extracted/apk layout used by both signing workflows.
+APK_SDK_URL="${APK_SDK_URL:-https://downloads.openwrt.org/releases/25.12.5/targets/x86/64/openwrt-imagebuilder-25.12.5-x86-64.Linux-x86_64.tar.zst}"
 
 BACKEND_DESCRIPTION="Rule-based traffic routing for OpenWrt"
 APP_DESCRIPTION="Web interface for NexRoute"
@@ -917,6 +920,7 @@ main() {
   apk_bin="$apk_sdk_dir/staging_dir/host/bin/apk"
   [[ -x "$ipkg_build_bin" ]] || { echo "ipkg-build not found at $ipkg_build_bin" >&2; exit 1; }
   [[ -x "$apk_bin" ]] || { echo "apk host tool not found at $apk_bin" >&2; exit 1; }
+  "$apk_bin" --version >&2 || { echo "Cannot execute host apk from $APK_SDK_URL" >&2; exit 1; }
 
   build_backend_root "$backend_root"
   build_app_root "$app_root"
