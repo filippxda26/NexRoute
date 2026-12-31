@@ -136,8 +136,11 @@ function reset(options) {
         [ "pgrep", () => ({ status: world.stray_sing_box ? 0 : 1 }) ],
         [ "dmesg", () => ({ stdout: world.kernel_log ?? "" }) ],
         [ "netstat -lnt", () => ({ stdout: world.netstat ?? "" }) ],
+        [ nft_state.IP_BIN + " -4 route show table main default", () => ({ stdout: world.default_route4 ?? "" }) ],
+        [ nft_state.IP_BIN + " -6 route show table main default", () => ({ stdout: world.default_route6 ?? "" }) ],
         [ dir + "/sing-box start", () => {
             event("sing-box started");
+            world.slept_at_core_start = world.slept;
             world.registered = true;
             world.pid = 4242;
             world.ticks = 100;
@@ -229,6 +232,46 @@ t.test("a start answers only once sing-box is ready, then turns the table on, th
     t.eq(fs.readfile(lifecycle.paths.applied_nft), world.script, "the applied table is recorded");
     t.eq(world.logs, [ "[info] Starting NexRoute", "[info] NexRoute started" ]);
     t.eq(result.stdout, "", "a start prints nothing");
+});
+
+function write_bootstrap_config(config) {
+    let path = world.dir + "/config.json";
+    fs.writefile(path, sprintf("%J", config));
+    fixture.seed({ settings: { config_path: path, config_version: "2.0.0" } });
+}
+
+t.test("a cold start waits for WAN before fetching remote subscriptions", () => {
+    reset({ default_route4: "default via 192.0.2.1 dev eth0 linkdown\n" });
+    write_bootstrap_config({ providers: [ { type: "remote" } ] });
+    world.on_sleep = () => {
+        if (world.slept == 4)
+            world.default_route4 = "default via 192.0.2.1 dev eth0\n";
+    };
+    t.eq(run(() => lifecycle.start()).result, 0);
+    t.eq(world.slept_at_core_start, 4);
+    t.contains(world.logs, "[info] Waiting for a default route before downloading remote assets");
+});
+
+t.test("an IPv6 default route also allows a remote rule-set start", () => {
+    reset({ default_route6: "default via fe80::1 dev eth0\n" });
+    write_bootstrap_config({ route: { rule_set: [ { type: "remote" } ] } });
+    t.eq(run(() => lifecycle.start()).result, 0);
+    t.eq(world.slept_at_core_start, 0);
+});
+
+t.test("an offline remote configuration starts after the bounded wait", () => {
+    reset({ default_route4: "unreachable default metric 42760\n" });
+    write_bootstrap_config({ route: { rule_set: [ { type: "remote" } ] } });
+    t.eq(run(() => lifecycle.start()).result, 0);
+    t.eq(world.slept_at_core_start, 30);
+    t.contains(world.logs, "[warn] No default route after 30s; starting sing-box with available cached assets");
+});
+
+t.test("local providers and rule-sets do not need a default route", () => {
+    reset();
+    write_bootstrap_config({ providers: [ { type: "local" } ], route: { rule_set: [ { type: "local" } ] } });
+    t.eq(run(() => lifecycle.start()).result, 0);
+    t.eq(world.slept_at_core_start, 0);
 });
 
 t.test("what the core sends bound to a device is routed from before it starts until it stops", () => {

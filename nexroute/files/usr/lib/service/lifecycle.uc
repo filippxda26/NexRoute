@@ -31,6 +31,8 @@ const LOCK_TIMEOUT = 360;
 // outlast the gap between the HUP and the ports dropping. The hold counts the consecutive
 // one-second looks that must see readiness.
 const START_READY_WINDOW = 8;
+// Give netifd a bounded head start before the core downloads remote assets.
+const BOOTSTRAP_ROUTE_WAIT = 30;
 const RELOAD_READY_WINDOW = 2;
 const READY_HOLD = 2;
 // procd announces an instance right after its fork, before the child has run sing-box.
@@ -156,14 +158,56 @@ function wait_stopped() {
     return !runtime.process_running() && !health.sing_box_service_running();
 }
 
-function clash_controller_free() {
+function generated_config() {
     let settings = uci.get_all(CONFIG_NAME, "settings") ?? {};
-    let config = common.read_json_file(singbox_constants.config_path(settings));
+    return common.read_json_file(singbox_constants.config_path(settings));
+}
+
+function clash_controller_free(config) {
     let controller = common.as_string(config?.experimental?.clash_api?.external_controller);
     if (controller == "" || !netstat.tcp_endpoint_in_use(exec.output([ "netstat", "-lnt" ]) ?? "", controller))
         return true;
     log("error", "Clash API address " + controller + " is already in use by another process");
     return false;
+}
+
+function has_remote_assets(config) {
+    for (let provider in (config?.providers ?? []))
+        if (provider.type == "remote")
+            return true;
+    for (let ruleset in (config?.route?.rule_set ?? []))
+        if (ruleset.type == "remote")
+            return true;
+    return false;
+}
+
+// Only the main table: NexRoute's own local TProxy default routes do not provide
+// Internet connectivity. An unknown result must not prevent an offline start.
+function main_default_route_available() {
+    let ip = nft_state.IP_BIN;
+    let v4 = exec.output([ ip, "-4", "route", "show", "table", "main", "default" ]);
+    let v6 = exec.output([ ip, "-6", "route", "show", "table", "main", "default" ]);
+    if (v4 == null && v6 == null)
+        return true;
+    for (let routes in [ v4, v6 ])
+        for (let line in split(routes ?? "", "\n"))
+            if (match(line, /^default[ \t]/) && !match(line, /[ \t]linkdown([ \t]|$)/))
+                return true;
+    return false;
+}
+
+// Local-only configurations need no WAN. An offline router can still start
+// using cached assets after the grace period; do not make a WAN a requirement.
+function wait_for_bootstrap_route(config) {
+    if (!has_remote_assets(config) || main_default_route_available())
+        return;
+    log("info", "Waiting for a default route before downloading remote assets");
+    for (let waited = 0; waited < BOOTSTRAP_ROUTE_WAIT; waited++) {
+        sleep(1000);
+        if (main_default_route_available())
+            return;
+    }
+    log("warn", "No default route after " + BOOTSTRAP_ROUTE_WAIT + "s; starting sing-box with available cached assets");
 }
 
 function build_nft() {
@@ -285,9 +329,11 @@ function start_runtime() {
     let built = build_nft();
     if (built == null)
         return false;
-    if (!clash_controller_free())
+    let config = generated_config();
+    if (!clash_controller_free(config))
         return false;
 
+    wait_for_bootstrap_route(config);
     if (!exec.ok([ paths.sing_box_init, "start" ])) {
         log("error", "Failed to start sing-box");
         return false;
