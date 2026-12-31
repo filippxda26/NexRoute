@@ -62,6 +62,7 @@ type policy struct {
 	quota relayQuota
 	tcpQuota relayQuota
 	nativeRequests, coreRequests dnsPathQuota
+	flights dnsFlights
 	relayStats dnsRelayStats
 	history dnsHistory
 	ipmatch *ipmatchClient
@@ -608,6 +609,14 @@ func prepareIntegrated(input, output, planPath, cache string, period time.Durati
 	return jsonFile(planPath, p)
 }
 func (p *policy) forward(profile relayProfile, network string, src netip.Addr, msg []byte) ([]byte, error) {
+	// Only identical, unsigned UDP address queries of the same client and
+	// profile may share an active exchange. Each reply keeps its own ID.
+	return p.flights.exchange(profile, network, src, msg, func() ([]byte, error) {
+		return p.forwardOne(profile, network, src, msg)
+	})
+}
+
+func (p *policy) forwardOne(profile relayProfile, network string, src netip.Addr, msg []byte) ([]byte, error) {
 	return p.forwardWith(profile, network, src, msg,
 		func(timeout time.Duration) ([]byte,error) {
 			// The short IP-match probe must remain a single bounded attempt.
