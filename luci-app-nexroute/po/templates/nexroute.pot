@@ -4256,3 +4256,31 @@ msgstr ""
 #: fe-app-nexroute/src/nexroute/tabs/logs/render.ts
 msgid "Grouping affects the display only; copied and downloaded lines remain ungrouped."
 msgstr ""
+
+#: fe-app-nexroute/src/nexroute/tabs/settings/form/network.ts
+msgid "Direct Happy Eyeballs"
+msgstr ""
+
+#: fe-app-nexroute/src/nexroute/tabs/settings/form/network.ts
+msgid "IP family preference for direct domain connections"
+msgstr ""
+
+#: fe-app-nexroute/src/nexroute/tabs/settings/form/network.ts
+msgid "Use DNS strategy"
+msgstr ""
+
+#: fe-app-nexroute/src/nexroute/tabs/settings/form/network.ts
+msgid "IPv4 first"
+msgstr ""
+
+#: fe-app-nexroute/src/nexroute/tabs/settings/form/network.ts
+msgid "IPv6 first"
+msgstr ""
+
+#: fe-app-nexroute/src/nexroute/tabs/settings/form/network.ts
+msgid "Happy Eyeballs fallback delay"
+msgstr ""
+
+#: fe-app-nexroute/src/nexroute/tabs/settings/form/network.ts
+msgid "Delay before trying the other IP family, in milliseconds"
+msgstr ""

@@ -3118,3 +3118,24 @@ msgstr "Просмотр истории. Нажми «Последние зап�
 
 msgid "Grouping affects the display only; copied and downloaded lines remain ungrouped."
 msgstr "Группировка влияет только на отображение; при копировании и скачивании строки не группируются."
+
+msgid "Direct Happy Eyeballs"
+msgstr "Happy Eyeballs для прямых соединений"
+
+msgid "IP family preference for direct domain connections"
+msgstr "Предпочтительное семейство IP при прямых соединениях по домену"
+
+msgid "Use DNS strategy"
+msgstr "Использовать стратегию DNS"
+
+msgid "IPv4 first"
+msgstr "Сначала IPv4"
+
+msgid "IPv6 first"
+msgstr "Сначала IPv6"
+
+msgid "Happy Eyeballs fallback delay"
+msgstr "Задержка Happy Eyeballs"
+
+msgid "Delay before trying the other IP family, in milliseconds"
+msgstr "Задержка перед попыткой подключения по другому семейству IP, в миллисекундах"

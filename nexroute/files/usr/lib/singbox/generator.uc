@@ -237,6 +237,20 @@ function apply_matchers(rule, matchers) {
         rule[key] = value;
 }
 
+// The core already races IPv4 and IPv6 for domain destinations. Override its
+// resolver preference and fallback delay only for the built-in direct outbounds.
+function direct_outbound(settings, tag, resolver, explicit_resolver) {
+    let outbound = { type: "direct", tag };
+    if (explicit_resolver)
+        outbound.domain_resolver = resolver;
+    let strategy = option(settings, "direct_happy_eyeballs_strategy", "inherit");
+    if (strategy == "prefer_ipv4" || strategy == "prefer_ipv6") {
+        outbound.domain_resolver = { server: resolver, strategy };
+        outbound.fallback_delay = int_option(settings, "direct_happy_eyeballs_delay", "250") + "ms";
+    }
+    return outbound;
+}
+
 function base_config(settings, service_address) {
     let log_level = option(settings, "log_level", "warn");
     let rewrite_ttl = int_option(settings, "dns_rewrite_ttl", "60");
@@ -307,7 +321,7 @@ function base_config(settings, service_address) {
         inbounds,
         providers: [],
         outbounds: [
-            { type: "direct", tag: runtime_constants.DIRECT_OUTBOUND_TAG }
+            direct_outbound(settings, runtime_constants.DIRECT_OUTBOUND_TAG, runtime_context.default_domain_resolver, false)
         ],
         route: runtime_route.config(settings, runtime_context),
         services: [],
@@ -1818,10 +1832,8 @@ function add_outbound_for_section(config, section) {
         for (let outbound in config.outbounds)
             if (outbound.tag == runtime_constants.DIRECT_SYSTEM_DNS_OUTBOUND_TAG)
                 return;
-        push(config.outbounds, {
-            type: "direct", tag: runtime_constants.DIRECT_SYSTEM_DNS_OUTBOUND_TAG,
-            domain_resolver: runtime_constants.DNSMASQ_DNS_SERVER_TAG
-        });
+        push(config.outbounds, direct_outbound(runtime_settings(),
+            runtime_constants.DIRECT_SYSTEM_DNS_OUTBOUND_TAG, runtime_constants.DNSMASQ_DNS_SERVER_TAG, true));
     }
     else if (action == "bypass") {
         /* route-only action */

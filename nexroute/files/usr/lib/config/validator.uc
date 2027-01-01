@@ -366,6 +366,15 @@ function dns_setting_values(settings, key) {
 
 function validate_dns_settings(settings, sections, context) {
     validate_required_duration_option(option(settings, "dns_timeout", "10s"), "'DNS timeout' in Settings");
+    let direct_strategy = option(settings, "direct_happy_eyeballs_strategy", "inherit");
+    if (!contains([ "inherit", "prefer_ipv4", "prefer_ipv6" ], direct_strategy))
+        fail_validation("Unsupported direct Happy Eyeballs strategy '" + direct_strategy + "'");
+    if (direct_strategy != "inherit") {
+        let delay = option(settings, "direct_happy_eyeballs_delay", "250");
+        if (match(delay, /^[0-9]+$/) == null || int(delay, 10) < 1 || int(delay, 10) > 2000)
+            fail_validation("Direct Happy Eyeballs fallback delay must be an integer from 1 to 2000 ms");
+    }
+
     let dns_strategy = option(settings, "dns_strategy", "prefer_ipv4");
     if (!contains([ "prefer_ipv4", "ipv4_only", "prefer_ipv6", "ipv6_only" ], dns_strategy))
         fail_validation("Unsupported DNS strategy '" + dns_strategy + "'. Use prefer_ipv4, ipv4_only, prefer_ipv6, or ipv6_only");

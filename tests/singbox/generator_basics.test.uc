@@ -90,4 +90,26 @@ t.test("the optional IP check domains use the section's routing and FakeIP DNS r
     }
 });
 
+t.test("direct Happy Eyeballs is opt-in and keeps the original DNS resolvers", () => {
+    let create = (settings) => build({
+        settings: fixture.settings({ ...settings, dns_strategy: "ipv4_only" }),
+        section: [ { ".name": "local", action: "direct", destinations: "direct.example" } ]
+    });
+    let get = (config, tag) => filter(config.outbounds, (o) => o.tag == tag)[0];
+    let inherited = create({});
+    t.eq(get(inherited, "direct-out"), { type: "direct", tag: "direct-out" });
+    t.eq(get(inherited, "direct-system-dns-out").domain_resolver, "dnsmasq-server");
+    for (let strategy in [ "prefer_ipv4", "prefer_ipv6" ]) {
+        let config = create({ direct_happy_eyeballs_strategy: strategy, direct_happy_eyeballs_delay: "175" });
+        let direct = get(config, "direct-out");
+        let system = get(config, "direct-system-dns-out");
+        t.eq(direct.domain_resolver, { server: "dns-server", strategy });
+        t.eq(system.domain_resolver, { server: "dnsmasq-server", strategy });
+        t.eq([ direct.fallback_delay, system.fallback_delay ], [ "175ms", "175ms" ]);
+        t.eq(config.dns.strategy, "ipv4_only", "global DNS strategy remains unchanged");
+    }
+    let defaults = create({ direct_happy_eyeballs_strategy: "prefer_ipv6" });
+    t.eq(get(defaults, "direct-out").fallback_delay, "250ms");
+});
+
 t.done();

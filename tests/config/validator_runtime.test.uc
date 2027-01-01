@@ -1523,4 +1523,18 @@ t.test("the AmneziaWG junk minimum is no greater than its maximum", () => {
     v.refuses(amnezia_tunnel({ amnezia_jmin: "60" }, null, "wireguard"), "AmneziaWG jmin greater than jmax");
 });
 
+t.test("direct Happy Eyeballs validates family and fallback delay", () => {
+    let data = (strategy, delay) => ({
+        settings: { direct_happy_eyeballs_strategy: strategy, direct_happy_eyeballs_delay: delay },
+        section: [ { ".name": "local", action: "bypass", destinations: "example.org" } ]
+    });
+    v.accepts(data("inherit", "250"));
+    v.accepts(data("prefer_ipv6", "250"));
+    v.accepts(data("prefer_ipv4", "1"));
+    v.accepts(data("prefer_ipv4", "2000"));
+    v.refuses(data("ipv6_only", "250"), "Unsupported direct Happy Eyeballs strategy");
+    for (let delay in [ "0", "2001", "-1", "1.5", "250ms", "" ])
+        v.refuses(data("prefer_ipv6", delay), "Direct Happy Eyeballs fallback delay");
+});
+
 t.done();

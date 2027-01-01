@@ -123,6 +123,31 @@ export function addNetworkOptions(section: CBISection) {
   };
 
   o = section.option(
+    form.ListValue,
+    'direct_happy_eyeballs_strategy',
+    _('Direct Happy Eyeballs'),
+    _('IP family preference for direct domain connections'),
+  );
+  o.value('inherit', _('Use DNS strategy'));
+  o.value('prefer_ipv4', _('IPv4 first'));
+  o.value('prefer_ipv6', _('IPv6 first'));
+  o.default = 'inherit';
+  o.rmempty = false;
+
+  o = section.option(
+    form.Value,
+    'direct_happy_eyeballs_delay',
+    _('Happy Eyeballs fallback delay'),
+    _('Delay before trying the other IP family, in milliseconds'),
+  );
+  o.depends('direct_happy_eyeballs_strategy', 'prefer_ipv4');
+  o.depends('direct_happy_eyeballs_strategy', 'prefer_ipv6');
+  o.default = '250';
+  o.rmempty = false;
+  o.retain = true;
+  o.validate = required(wholeNumberField(1, 2000));
+
+  o = section.option(
     form.Flag,
     'enable_badwan_interface_monitoring',
     _('Interface Monitoring'),
