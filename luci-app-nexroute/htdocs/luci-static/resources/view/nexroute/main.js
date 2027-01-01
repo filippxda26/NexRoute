@@ -5202,11 +5202,7 @@ function renderAddressRow(label, family, onCopy) {
   return [
     textE("dt", {}, label),
     textE("dd", {}, [
-      textE(
-        "span",
-        { class: "fkp_dashboard-page__exit-panel__address" },
-        address
-      ),
+      textE("span", { class: "fkp_dashboard-page__exit-panel__address" }, address),
       textE(
         "button",
         {
@@ -13152,7 +13148,9 @@ function normalizeDeviceSelector(value) {
   return mac ? "@mac:" + mac[1].toLowerCase() : normalized;
 }
 function normalizeDeviceSelectors(values) {
-  return [...new Set(normalizeOptionValues(values).map(normalizeDeviceSelector))];
+  return [
+    ...new Set(normalizeOptionValues(values).map(normalizeDeviceSelector))
+  ];
 }
 function deviceMacLabel(value, choices) {
   const selector = normalizeDeviceSelector(value);
@@ -24545,7 +24543,9 @@ function addLocalDeviceSubnetDynamicField(section2, config) {
     return validateSubnet(normalized);
   };
   o.load = function(section_id) {
-    return normalizeDeviceSelectors(getConfigListValues(section_id, config.key));
+    return normalizeDeviceSelectors(
+      getConfigListValues(section_id, config.key)
+    );
   };
   o.write = function(section_id, value) {
     writeListOption(section_id, config.key, normalizeDeviceSelectors(value));
@@ -31251,7 +31251,7 @@ function addNetworkOptions(section2) {
   o.depends("direct_happy_eyeballs_strategy", "prefer_ipv6");
   o.default = "250";
   o.retain = true;
-  o.validate = required(wholeNumberField(1, 2000));
+  o.validate = required(wholeNumberField(1, 2e3));
   o = section2.option(
     form.Flag,
     "enable_badwan_interface_monitoring",
