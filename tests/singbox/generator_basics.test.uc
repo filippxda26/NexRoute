@@ -108,8 +108,14 @@ t.test("direct Happy Eyeballs is opt-in and keeps the original DNS resolvers", (
         t.eq([ direct.fallback_delay, system.fallback_delay ], [ "175ms", "175ms" ]);
         t.eq(config.dns.strategy, "ipv4_only", "global DNS strategy remains unchanged");
     }
-    let defaults = create({ direct_happy_eyeballs_strategy: "prefer_ipv6" });
-    t.eq(get(defaults, "direct-out").fallback_delay, "250ms");
+    for (let strategy in [ "prefer_ipv4", "prefer_ipv6" ]) {
+        let defaults = create({ direct_happy_eyeballs_strategy: strategy });
+        let explicit = create({ direct_happy_eyeballs_strategy: strategy, direct_happy_eyeballs_delay: "250" });
+        for (let tag in [ "direct-out", "direct-system-dns-out" ]) {
+            t.eq(get(defaults, tag).fallback_delay, "250ms");
+            t.eq(get(defaults, tag), get(explicit, tag), "omitting the LuCI default keeps the same outbound");
+        }
+    }
 });
 
 t.done();

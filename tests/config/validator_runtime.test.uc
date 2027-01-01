@@ -1530,6 +1530,9 @@ t.test("direct Happy Eyeballs validates family and fallback delay", () => {
     });
     v.accepts(data("inherit", "250"));
     v.accepts(data("prefer_ipv6", "250"));
+    let without_delay = data("prefer_ipv6", "250");
+    delete without_delay.settings.direct_happy_eyeballs_delay;
+    v.accepts(without_delay);
     v.accepts(data("prefer_ipv4", "1"));
     v.accepts(data("prefer_ipv4", "2000"));
     v.refuses(data("ipv6_only", "250"), "Unsupported direct Happy Eyeballs strategy");

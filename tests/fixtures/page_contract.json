@@ -4,6 +4,7 @@
       "badwan_reload_delay": "2000",
       "cache_path": "/tmp/sing-box/cache.db",
       "config_path": "/etc/sing-box/config.json",
+      "direct_happy_eyeballs_delay": "250",
       "dns_rewrite_ttl": "60",
       "dns_timeout": "10s",
       "latency_test_url": "https://www.gstatic.com/generate_204",
