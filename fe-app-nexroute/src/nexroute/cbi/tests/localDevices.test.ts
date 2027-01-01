@@ -95,9 +95,7 @@ describe('manual device selectors', () => {
       [],
       [],
     );
-    expect(devices.macChoices[selector]).toBe(
-      'Phone (MAC DA:00:00:00:00:AF)',
-    );
+    expect(devices.macChoices[selector]).toBe('Phone (MAC DA:00:00:00:00:AF)');
     expect(devices.macChoices['@mac:da:00:00:00:00:ab']).toBe(
       'DA:00:00:00:00:AB',
     );

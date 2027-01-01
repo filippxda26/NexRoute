@@ -31250,7 +31250,6 @@ function addNetworkOptions(section2) {
   o.depends("direct_happy_eyeballs_strategy", "prefer_ipv4");
   o.depends("direct_happy_eyeballs_strategy", "prefer_ipv6");
   o.default = "250";
-  o.rmempty = false;
   o.retain = true;
   o.validate = required(wholeNumberField(1, 2000));
   o = section2.option(

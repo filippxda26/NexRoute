@@ -136,6 +136,7 @@ describe('a field that must not stay empty', () => {
     ['settings', 'dns_server'],
     ['settings', 'bootstrap_dns_server'],
     ['settings', 'dns_rewrite_ttl'],
+    ['settings', 'direct_happy_eyeballs_delay'],
   ])('%s %s says it is required', async (form, name) => {
     const forms = await everyForm();
     const field = option(forms[form], name);

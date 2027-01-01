@@ -76,11 +76,7 @@ function renderAddressRow(
   return [
     E('dt', {}, label),
     E('dd', {}, [
-      E(
-        'span',
-        { class: 'fkp_dashboard-page__exit-panel__address' },
-        address,
-      ),
+      E('span', { class: 'fkp_dashboard-page__exit-panel__address' }, address),
       E(
         'button',
         {

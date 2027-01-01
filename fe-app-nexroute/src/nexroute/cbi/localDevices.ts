@@ -33,7 +33,9 @@ export function normalizeDeviceSelector(value: string): string {
 }
 
 export function normalizeDeviceSelectors(values: unknown): string[] {
-  return [...new Set(normalizeOptionValues(values).map(normalizeDeviceSelector))];
+  return [
+    ...new Set(normalizeOptionValues(values).map(normalizeDeviceSelector)),
+  ];
 }
 
 // Labels are presentation only: UCI and device matching retain the canonical key.

@@ -250,7 +250,9 @@ export function addLocalDeviceSubnetDynamicField(
     return validateSubnet(normalized);
   };
   o.load = function (section_id: string) {
-    return normalizeDeviceSelectors(getConfigListValues(section_id, config.key));
+    return normalizeDeviceSelectors(
+      getConfigListValues(section_id, config.key),
+    );
   };
   o.write = function (section_id: string, value: unknown) {
     writeListOption(section_id, config.key, normalizeDeviceSelectors(value));
